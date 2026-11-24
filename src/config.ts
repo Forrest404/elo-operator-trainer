@@ -22,7 +22,8 @@ export const ROBOT = {
   /** Arm joint limits (right arm; left arm is mirrored). */
   arm: {
     pitch: { min: -60 * D, max: 180 * D },
-    abd: { min: -20 * D, max: 100 * D },
+    /** Shoulder out/in. Inward (negative) far enough for the hands to meet in front of the chest. */
+    abd: { min: -75 * D, max: 120 * D },
     elbow: { min: 0, max: 135 * D },
     roll: { min: -170 * D, max: 170 * D },
     wristPitch: { min: -85 * D, max: 85 * D },

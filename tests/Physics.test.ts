@@ -308,5 +308,48 @@ describe('robot physics (real robot.glb)', () => {
     expect(t).toBeGreaterThan(0.45);
     expect(t).toBeLessThan(1.0);
   });
+
+  it('the hands can meet in the middle in front of the chest, and stop there instead of passing through each other', () => {
+    const { world, robot } = setup();
+    robot.state.arm.R = sidedAngles(ROBOT.restArm, 'R');
+    robot.state.arm.L = sidedAngles(ROBOT.restArm, 'L');
+    run(world, robot, 0.3);
+    robot.root.updateMatrixWorld(true);
+    const C = robot.carriageMatrix().invert();
+    const toC = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyMatrix4(C);
+    for (const sd of ['L', 'R'] as const) robot.targets.wristQuat[sd] = robot.geo.wristRestQuat[sd].clone();
+    // bring both hands toward the middle, 35 cm in front of the robot at chest height
+    robot.targets.wristPos.R = toC(0.1, 1.1, -0.35);
+    robot.targets.wristPos.L = toC(-0.1, 1.1, -0.35);
+    run(world, robot, 3.0);
+    const tcp = (sd: 'L' | 'R') => robot.j[`TCP_${sd}`].getWorldPosition(new THREE.Vector3());
+    expect(robot.reached.R && robot.reached.L, 'hands could not reach the middle').toBe(true);
+    // now push them past each other: they meet and stop
+    robot.targets.wristPos.R = toC(-0.08, 1.1, -0.35);
+    robot.targets.wristPos.L = toC(0.08, 1.1, -0.35);
+    run(world, robot, 3.0);
+    const gap = tcp('R').x - tcp('L').x;
+    expect(gap, 'claws passed through each other').toBeGreaterThan(0.05);
+    expect(gap, 'hands did not come together').toBeLessThan(0.2);
+    // elbows out: the elbows are further apart than the hands
+    const elbowX = (sd: 'L' | 'R') => robot.j[`JNT_Elbow_${sd}`].getWorldPosition(new THREE.Vector3()).x;
+    expect(elbowX('R') - elbowX('L')).toBeGreaterThan(gap + 0.1);
+    const depth = robot.depth(new Set(['L', 'R'] as const), true);
+    expect(depth, 'claws pushed into each other').toBeLessThan(0.005); // touching, not interpenetrating
+  });
+
+  it('an arm swung inward is stopped by the robot’s own torso', () => {
+    const { world, robot } = setup(); // arms hanging straight down beside the torso
+    run(world, robot, 0.3);
+    robot.root.updateMatrixWorld(true);
+    const C = robot.carriageMatrix().invert();
+    robot.targets.wristQuat.R = robot.wristInCarriage('R').quat.clone();
+    // ask the right hand to go through the middle of the hip/torso
+    robot.targets.wristPos.R = new THREE.Vector3(-0.1, 0.75, 0).applyMatrix4(C);
+    const target = robot.targets.wristPos.R.clone();
+    run(world, robot, 3.0);
+    expect(robot.hits(new Set(['R'] as const), true)).toBe(false); // never inside its own body
+    expect(robot.wristInCarriage('R').pos.distanceTo(target)).toBeGreaterThan(0.05); // stopped short of a target inside the hip
+  });
 });
 

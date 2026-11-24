@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RAPIER, ROBOT_GROUPS } from '../physics/Physics';
 import { ROBOT, PHYSICS, CLUTCH } from '../config';
-import { solveArm, sidedAngles, type ArmAngles, type Side } from './ArmIK';
+import { solveArm, sidedAngles, shoulderRotation, type ArmAngles, type Side } from './ArmIK';
 import type { RobotCommand } from '../app/Controls';
 import { mergeRigid } from '../render/merge';
 import { stepAxis, type Axis, type MotorLimits } from './MotorProfile';
@@ -102,6 +102,7 @@ export class Robot {
   /** Arm follows the operator's hand only while engaged; paused arms wait to be "picked back up". */
   readonly engaged: Record<Side, boolean> = { L: true, R: true };
   private blockedTime: Record<Side, number> = { L: 0, R: 0 };
+  private lastWrist: Record<Side, THREE.Vector3> = { L: new THREE.Vector3(), R: new THREE.Vector3() };
   /** Commanded jaw opening per side (servo set-point, motor-profiled). */
   readonly jawCmd: Record<Side, Axis> = { L: { pos: ROBOT.gripper.travel, vel: 0 }, R: { pos: ROBOT.gripper.travel, vel: 0 } };
   onArmPaused: (side: Side, why: 'stuck' | 'too far') => void = () => {};
@@ -112,6 +113,8 @@ export class Robot {
   private world!: RAPIER.World;
   /** Collision probes: link shapes tested against the fixed kitchen before each motion. */
   private probes: Probe[] = [];
+  /** Per arm: robot bodies that arm must not pass through (own torso/head/column/base, the other arm). */
+  private selfObstacles: Record<Side, Probe[]> = { L: [], R: [] };
   /** True while that part of the robot is pressed against fixed geometry (for haptics/UI). */
   readonly blocked: Record<'body' | Side | 'base', boolean> = { body: false, L: false, R: false, base: false };
 
@@ -179,8 +182,11 @@ export class Robot {
     this.setRot('JNT_HeadTilt', X, s.tilt);
     for (const side of SIDES) {
       const a = s.arm[side];
-      this.setRot(`JNT_ShoulderPitch_${side}`, X, a.pitch);
-      this.setRot(`JNT_ShoulderAbd_${side}`, Z, a.abd);
+      // shoulder: out/in (about forward Z) then up/down (about X), both at the shoulder cap; the big
+      // orange disc stays with the torso
+      this.setRot(`JNT_ShoulderPitch_${side}`, X, 0);
+      const sh = this.j[`JNT_ShoulderAbd_${side}`];
+      sh.quaternion.copy(this.rest.get(sh)!.quat).multiply(shoulderRotation(a.pitch, a.abd, _qs));
       this.setRot(`JNT_Elbow_${side}`, X, a.elbow);
       this.setRot(`JNT_WristRoll_${side}`, Y, a.roll);
       this.setRot(`JNT_WristPitch_${side}`, X, a.wristPitch);
@@ -228,12 +234,12 @@ export class Robot {
     this.root.updateMatrixWorld(true);
 
     this.world = world;
-    const kin = (node: string, shapes: RAPIER.ColliderDesc[], group: ProbeGroup) => {
+    const kin = (node: string, shapes: RAPIER.ColliderDesc[], group: ProbeGroup, self = false) => {
       const n = this.j[node];
       for (const d of shapes) {
         const t = d.translation;
         const r = d.rotation;
-        this.probes.push({ node: n, shape: d.shape, pos: new THREE.Vector3(t.x, t.y, t.z), rot: new THREE.Quaternion(r.x, r.y, r.z, r.w), group });
+        this.probes.push({ node: n, shape: d.shape, pos: new THREE.Vector3(t.x, t.y, t.z), rot: new THREE.Quaternion(r.x, r.y, r.z, r.w), group, self });
       }
       const p = n.getWorldPosition(new THREE.Vector3());
       const r = n.getWorldQuaternion(new THREE.Quaternion());
@@ -244,17 +250,20 @@ export class Robot {
       return link;
     };
     const C = RAPIER.ColliderDesc;
-    kin('JNT_Shaft', [C.cuboid(0.028, 0.265, 0.028).setTranslation(0, -0.115, 0)], 'column');
-    kin('JNT_Hip', [C.ball(0.104), C.cuboid(0.16, 0.1225, 0.105).setTranslation(0, 0.205, 0)], 'torso');
-    kin('JNT_HeadTilt', [C.cylinder(0.088, 0.095).setRotation(new THREE.Quaternion().setFromAxisAngle(Z, Math.PI / 2))], 'head');
+    const column = kin('JNT_Shaft', [C.cuboid(0.028, 0.265, 0.028).setTranslation(0, -0.115, 0)], 'column');
+    const torso = kin('JNT_Hip', [C.ball(0.104), C.cuboid(0.16, 0.1225, 0.105).setTranslation(0, 0.205, 0)], 'torso');
+    const head = kin('JNT_HeadTilt', [C.cylinder(0.088, 0.095).setRotation(new THREE.Quaternion().setFromAxisAngle(Z, Math.PI / 2))], 'head');
+    const armBodies: Record<Side, number[]> = { L: [], R: [] };
     for (const s of SIDES) {
-      kin(`JNT_ShoulderPitch_${s}`, [C.cylinder(0.039, 0.098).setRotation(new THREE.Quaternion().setFromAxisAngle(Z, Math.PI / 2))], s);
-      kin(`JNT_ShoulderAbd_${s}`, [C.capsule(0.1, 0.05).setTranslation(0, -0.13, 0)], s);
-      kin(`JNT_Elbow_${s}`, [C.capsule(0.08, 0.045).setTranslation(0, -0.115, 0)], s);
+      // (the shoulder disc is mounted on the torso, so it's not self-checked against it)
+      const sh = kin(`JNT_ShoulderPitch_${s}`, [C.cylinder(0.039, 0.098).setRotation(new THREE.Quaternion().setFromAxisAngle(Z, Math.PI / 2))], s);
+      const up = kin(`JNT_ShoulderAbd_${s}`, [C.capsule(0.1, 0.05).setTranslation(0, -0.13, 0)], s, true);
+      const fo = kin(`JNT_Elbow_${s}`, [C.capsule(0.08, 0.045).setTranslation(0, -0.115, 0)], s, true);
       this.palms[s] = kin(`JNT_WristYaw_${s}`, [
         C.cuboid(0.029, 0.032, 0.028).setTranslation(0, -0.06, 0),
         C.cuboid(0.024, 0.028, 0.02).setTranslation(0, -0.055, -0.062),
-      ], s);
+      ], s, true);
+      armBodies[s].push(sh.body.handle, up.body.handle, fo.body.handle, this.palms[s].body.handle);
     }
     // gripper jaws
     const G = ROBOT.gripper;
@@ -289,12 +298,25 @@ export class Robot {
           pos: new THREE.Vector3(0, -0.046, dir * 0.012),
           rot: new THREE.Quaternion(),
           group: s,
+          self: true,
         });
         const joint = world.createImpulseJoint(params, palm.body, body, true) as RAPIER.PrismaticImpulseJoint;
         joint.configureMotorModel(RAPIER.MotorModel.ForceBased);
         this.fingers.push({ side: s, node, restLocal: this.rest.get(node)!.pos.clone(), dir, body, joint, anchorLocal });
+        armBodies[s].push(body.handle);
       }
     }
+    // self-collision: each arm is stopped by the robot's own body (base, column, torso, head) and by
+    // the other arm, using their *current* poses (shape vs shape), arms checked one after the other
+    this.probes.push(
+      { node: this.root, shape: C.cylinder(0.075, ROBOT.base.radius).shape, pos: new THREE.Vector3(0, 0.095, 0), rot: new THREE.Quaternion(), group: 'base' },
+      { node: this.root, shape: C.cuboid(0.035, 0.195, 0.035).shape, pos: new THREE.Vector3(0, 0.365, 0), rot: new THREE.Quaternion(), group: 'base' },
+    );
+    for (const sd of SIDES) {
+      const other = sd === 'L' ? 'R' : 'L';
+      this.selfObstacles[sd] = this.probes.filter((p) => ['base', 'column', 'torso', 'head', other].includes(p.group));
+    }
+    void column; void torso; void head; void armBodies;
   }
 
   /** Put the robot back at its spawn point in its rest pose. */
@@ -382,7 +404,7 @@ export class Robot {
     // Every motion is checked against the fixed kitchen (counters, tables, walls, floor) before it
     // happens: a link that would enter it stops at the surface, like the real robot's arm would.
     this.pose();
-    const was = { body: this.hits(BODY), L: this.hits(ARM_L), R: this.hits(ARM_R) };
+    const was = { body: this.hits(BODY), L: this.hits(ARM_L, true), R: this.hits(ARM_R, true) };
 
     // --- shaft, hip, head (move the whole upper body, arms included). Motor-profiled.
     const V = this.vel;
@@ -441,7 +463,7 @@ export class Robot {
       if (p && q && this.engaged[side]) {
         _v.copy(p).sub(this.geo.hipInCarriage).applyQuaternion(hipQInv).sub(this.geo.shoulder[side]);
         _q4.copy(hipQInv).multiply(q);
-        reached = solveArm(_v, _q4, side, _angles, this.geo.L1, this.geo.L2).reached;
+        reached = solveArm(_v, _q4, side, _angles, this.geo.L1, this.geo.L2, R.arm, a).reached;
         goal = _angles;
       } else {
         // paused (or no target): brake every joint smoothly to a stop where it is
@@ -465,15 +487,17 @@ export class Robot {
       const group = side === 'L' ? ARM_L : ARM_R;
       let free = this.tryMove((k) => {
         for (const key of ARM_KEYS) a[key] = lerp(from[key], next[key], k);
-      }, group, was[side]);
+      }, group, was[side], true);
       if (free) Object.assign(va, nextV);
       else {
-        // slide: keep whichever joints can still move without touching anything; stall the rest
+        // slide: keep whichever joints can still move without touching anything (or, if already
+        // overlapping, without going deeper); stall the rest
+        const ok = was[side] ? (() => { this.pose(); const d0 = this.depth(group, true); return () => this.depth(group, true) <= d0 + 1e-5; })() : () => !this.hits(group, true);
         for (const key of ARM_KEYS) {
           const keep = a[key];
           a[key] = next[key];
           this.pose();
-          if (this.hits(group)) {
+          if (!ok()) {
             a[key] = keep;
             va[key] = 0;
           } else va[key] = nextV[key];
@@ -482,7 +506,12 @@ export class Robot {
         free = ARM_KEYS.every((key) => Math.abs(a[key] - next[key]) < 1e-9);
       }
       this.blocked[side] = !free;
-      this.blockedTime[side] = free ? 0 : this.blockedTime[side] + dt;
+      // "stuck" = touching something AND the hand isn't getting anywhere (sliding around an
+      // obstacle, e.g. pitching forward to clear the torso, is progress, not stuck)
+      const wNow = this.wristInCarriage(side).pos;
+      const progress = wNow.distanceTo(this.lastWrist[side]);
+      this.lastWrist[side].copy(wNow);
+      this.blockedTime[side] = free || progress > 0.0005 ? 0 : this.blockedTime[side] + dt;
       this.reached[side] = reached && free;
     }
 
@@ -553,7 +582,7 @@ export class Robot {
   }
 
   /** Does any probe in `groups` overlap fixed kitchen geometry at the current rig pose? */
-  hits(groups: ReadonlySet<ProbeGroup>) {
+  hits(groups: ReadonlySet<ProbeGroup>, includeSelf = false) {
     if (!this.world) return false;
     let hit = false;
     for (const p of this.probes) {
@@ -561,8 +590,36 @@ export class Robot {
       _m.compose(p.pos, p.rot, _one).premultiply(p.node.matrixWorld).decompose(_pv, _pq, _ps);
       this.world.intersectionsWithShape(_pv, _pq, p.shape, () => ((hit = true), false), RAPIER.QueryFilterFlags.ONLY_FIXED);
       if (hit) return true;
+      if (includeSelf && p.self) {
+        for (const o of this.selfObstacles[p.group as Side]) {
+          _m.compose(o.pos, o.rot, _one).premultiply(o.node.matrixWorld).decompose(_ov, _oq, _ps);
+          if (p.shape.intersectsShape(_pv, _pq, o.shape, _ov, _oq)) return true;
+        }
+      }
     }
     return false;
+  }
+
+  /** Total penetration depth (m) of the probes in `groups` into fixed geometry (and, optionally, the robot itself). */
+  depth(groups: ReadonlySet<ProbeGroup>, includeSelf = false) {
+    let sum = 0;
+    for (const p of this.probes) {
+      if (!groups.has(p.group)) continue;
+      _m.compose(p.pos, p.rot, _one).premultiply(p.node.matrixWorld).decompose(_pv, _pq, _ps);
+      this.world.intersectionsWithShape(_pv, _pq, p.shape, (c) => {
+        const ct = p.shape.contactShape(_pv, _pq, c.shape, c.translation(), c.rotation(), 0);
+        if (ct && ct.distance < 0) sum -= ct.distance;
+        return true;
+      }, RAPIER.QueryFilterFlags.ONLY_FIXED);
+      if (includeSelf && p.self) {
+        for (const o of this.selfObstacles[p.group as Side]) {
+          _m.compose(o.pos, o.rot, _one).premultiply(o.node.matrixWorld).decompose(_ov, _oq, _ps);
+          const ct = p.shape.contactShape(_pv, _pq, o.shape, _ov, _oq, 0);
+          if (ct && ct.distance < 0) sum -= ct.distance;
+        }
+      }
+    }
+    return sum;
   }
 
   /**
@@ -570,17 +627,29 @@ export class Robot {
    * largest fraction that doesn't (bisection) and stop there. Returns false when blocked.
    * If the robot already overlaps something (e.g. after a reset), motion is allowed so it can escape.
    */
-  private tryMove(apply: (k: number) => void, groups: ReadonlySet<ProbeGroup>, alreadyHit: boolean) {
+  private tryMove(apply: (k: number) => void, groups: ReadonlySet<ProbeGroup>, alreadyHit: boolean, includeSelf = false) {
+    if (alreadyHit) {
+      // already overlapping something: only allow moves that don't push in any deeper
+      apply(0);
+      this.pose();
+      const d0 = this.depth(groups, includeSelf);
+      apply(1);
+      this.pose();
+      if (this.depth(groups, includeSelf) <= d0 + 1e-5) return true;
+      apply(0);
+      this.pose();
+      return false;
+    }
     apply(1);
     this.pose();
-    if (alreadyHit || !this.hits(groups)) return true;
+    if (!this.hits(groups, includeSelf)) return true;
     let lo = 0;
     let hi = 1;
     for (let i = 0; i < 5; i++) {
       const mid = (lo + hi) / 2;
       apply(mid);
       this.pose();
-      if (this.hits(groups)) hi = mid;
+      if (this.hits(groups, includeSelf)) hi = mid;
       else lo = mid;
     }
     apply(lo);
@@ -651,13 +720,15 @@ const _wp = new THREE.Vector3();
 const _wq = new THREE.Quaternion();
 const _ws = new THREE.Vector3();
 
-type ProbeGroup = 'column' | 'torso' | 'head' | Side;
+type ProbeGroup = 'column' | 'torso' | 'head' | 'base' | Side;
 interface Probe {
   node: THREE.Object3D;
   shape: RAPIER.Shape;
   pos: THREE.Vector3;
   rot: THREE.Quaternion;
   group: ProbeGroup;
+  /** Also checked against the robot's own body and the other arm (arm links and claws). */
+  self?: boolean;
 }
 const BODY: ReadonlySet<ProbeGroup> = new Set<ProbeGroup>(['column', 'torso', 'head', 'L', 'R']);
 const ARM_L: ReadonlySet<ProbeGroup> = new Set<ProbeGroup>(['L']);
@@ -666,11 +737,14 @@ const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 const _m = new THREE.Matrix4();
 const _one = new THREE.Vector3(1, 1, 1);
 const _pv = new THREE.Vector3();
+const _ov = new THREE.Vector3();
+const _oq = new THREE.Quaternion();
 const _pq = new THREE.Quaternion();
 const _ps = new THREE.Vector3();
 
 
 const _q = new THREE.Quaternion();
+const _qs = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _q3 = new THREE.Quaternion();
 const _q4 = new THREE.Quaternion();
