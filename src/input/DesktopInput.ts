@@ -22,6 +22,7 @@ export const DESKTOP_HELP = [
 export class DesktopInput {
   readonly state: InputState = newInput();
   private down = new Set<string>();
+  private tapped = new Set<string>();
   private yaw = 0;
   private pitch = -0.2;
   private dragging = false;
@@ -30,10 +31,12 @@ export class DesktopInput {
   private tilt = { left: 0, right: 0 };
   private roll = { left: 0, right: 0 };
   private baseQuat = { left: new THREE.Quaternion(), right: new THREE.Quaternion() };
+  private basePos = { left: new THREE.Vector3(), right: new THREE.Vector3() };
 
   constructor(dom: HTMLElement) {
     addEventListener('keydown', (e) => {
       this.down.add(e.code);
+      this.tapped.add(e.code); // remembered until the next frame reads it, so quick taps are never missed
       if (e.code === 'Tab') e.preventDefault();
     });
     addEventListener('keyup', (e) => this.down.delete(e.code));
@@ -49,19 +52,26 @@ export class DesktopInput {
     });
   }
 
+  /** Move one virtual hand (rig-local position) back onto the robot's hand after a pause. */
+  snapHand(hand: 'left' | 'right', pos: THREE.Vector3) {
+    this.state[hand].pos.copy(pos);
+  }
+
   /** Put the virtual hands at given rig-local poses (desktop auto-aligns to the ghost hands). */
   placeHands(l: THREE.Vector3, lq: THREE.Quaternion, r: THREE.Vector3, rq: THREE.Quaternion) {
     this.state.left.pos.copy(l);
     this.baseQuat.left.copy(lq);
     this.state.right.pos.copy(r);
     this.baseQuat.right.copy(rq);
+    this.basePos.left.copy(l);
+    this.basePos.right.copy(r);
     this.tilt.left = this.tilt.right = 0;
     this.roll.left = this.roll.right = 0;
   }
 
   read(dt: number): InputState {
     const s = this.state;
-    const k = (c: string) => (this.down.has(c) ? 1 : 0);
+    const k = (c: string) => (this.down.has(c) || this.tapped.has(c) ? 1 : 0);
     const shift = k('ShiftLeft') || k('ShiftRight');
     // V = bend fully forward (~46 degrees at the hips): the head moves forward and down
     this.leanAmt += ((k('KeyV') ? 0.8 : 0) - this.leanAmt) * Math.min(1, dt * 4);
@@ -90,11 +100,21 @@ export class DesktopInput {
     this.tilt[side] += (k('BracketRight') - k('BracketLeft')) * dt * 1.5;
     this.roll[side] += (k('Period') - k('Comma')) * dt * 1.5;
     for (const h of ['left', 'right'] as const) {
-      s[h].quat.copy(this.baseQuat[h]).multiply(_q.setFromAxisAngle(_x, this.tilt[h])).multiply(_q.setFromAxisAngle(_y, this.roll[h]));
+      // like a real wrist: as a hand moves toward the middle, its claw turns inward (up to 80 deg),
+      // so the two claws can meet in front of the robot
+      const inward = h === 'right' ? this.basePos[h].x - s[h].pos.x : s[h].pos.x - this.basePos[h].x;
+      const yaw = Math.min(1, Math.max(0, inward / 0.2)) * (80 * Math.PI) / 180;
+      s[h].quat
+        .copy(_q2.setFromAxisAngle(_y, h === 'right' ? yaw : -yaw))
+        .multiply(this.baseQuat[h])
+        .multiply(_q.setFromAxisAngle(_x, this.tilt[h]))
+        .multiply(_q.setFromAxisAngle(_y, this.roll[h]));
     }
+    this.tapped.clear();
     return s;
   }
 }
 const _q = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
 const _x = new THREE.Vector3(1, 0, 0);
 const _y = new THREE.Vector3(0, 1, 0);

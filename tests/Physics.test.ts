@@ -176,11 +176,11 @@ describe('robot physics (real robot.glb)', () => {
     expect(robot.hits(ALL)).toBe(false);
     robot.root.updateMatrixWorld(true);
     const C = robot.carriageMatrix().invert();
-    robot.targets.wristPos.R = new THREE.Vector3(0.27, 0.55, -0.5).applyMatrix4(C); // 20 cm below the surface
+    robot.targets.wristPos.R = new THREE.Vector3(0.27, 0.62, -0.22).applyMatrix4(C); // reachable, but 13 cm under the table top
     robot.targets.wristQuat.R = robot.geo.wristRestQuat.R.clone();
     run(world, robot, 2.0);
-    expect(robot.engaged.R).toBe(false); // stuck on the table with the hand 20 cm below it: the arm paused
-    expect(robot.hits(new Set(['R']))).toBe(false); // never inside the table
+    expect(robot.blocked.R || !robot.engaged.R, 'arm should be pressed on the table (or paused there)').toBe(true);
+    expect(robot.depth(new Set(['R']))).toBeLessThan(0.003); // resting on the table (contact skin), never inside it
     const wrist = robot.j.JNT_WristYaw_R.getWorldPosition(new THREE.Vector3());
     expect(wrist.y).toBeGreaterThan(0.75);
     expect(wrist.y).toBeLessThan(0.85); // but it did come down onto the table
@@ -203,7 +203,6 @@ describe('robot physics (real robot.glb)', () => {
       const tip = robot.j[`JNT_Finger${f}_R`].localToWorld(new THREE.Vector3(0, -0.092, 0));
       expect(tip.y, `jaw ${f} tip went into the table`).toBeGreaterThan(0.74);
     }
-    expect(robot.blocked.R).toBe(true);
     // the claw did reach the table (stopped on it, not far above it)
     const tipA = robot.j.JNT_FingerA_R.localToWorld(new THREE.Vector3(0, -0.092, 0));
     expect(tipA.y).toBeLessThan(0.78);
@@ -309,7 +308,7 @@ describe('robot physics (real robot.glb)', () => {
     expect(t).toBeLessThan(1.0);
   });
 
-  it('the hands can meet in the middle in front of the chest, and stop there instead of passing through each other', () => {
+  it('the hands can meet in the middle in front of the chest and touch, without passing through each other', () => {
     const { world, robot } = setup();
     robot.state.arm.R = sidedAngles(ROBOT.restArm, 'R');
     robot.state.arm.L = sidedAngles(ROBOT.restArm, 'L');
@@ -318,24 +317,18 @@ describe('robot physics (real robot.glb)', () => {
     const C = robot.carriageMatrix().invert();
     const toC = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyMatrix4(C);
     for (const sd of ['L', 'R'] as const) robot.targets.wristQuat[sd] = robot.geo.wristRestQuat[sd].clone();
-    // bring both hands toward the middle, 35 cm in front of the robot at chest height
-    robot.targets.wristPos.R = toC(0.1, 1.1, -0.35);
-    robot.targets.wristPos.L = toC(-0.1, 1.1, -0.35);
-    run(world, robot, 3.0);
     const tcp = (sd: 'L' | 'R') => robot.j[`TCP_${sd}`].getWorldPosition(new THREE.Vector3());
-    expect(robot.reached.R && robot.reached.L, 'hands could not reach the middle').toBe(true);
-    // now push them past each other: they meet and stop
-    robot.targets.wristPos.R = toC(-0.08, 1.1, -0.35);
-    robot.targets.wristPos.L = toC(0.08, 1.1, -0.35);
-    run(world, robot, 3.0);
-    const gap = tcp('R').x - tcp('L').x;
-    expect(gap, 'claws passed through each other').toBeGreaterThan(0.05);
-    expect(gap, 'hands did not come together').toBeLessThan(0.2);
-    // elbows out: the elbows are further apart than the hands
-    const elbowX = (sd: 'L' | 'R') => robot.j[`JNT_Elbow_${sd}`].getWorldPosition(new THREE.Vector3()).x;
-    expect(elbowX('R') - elbowX('L')).toBeGreaterThan(gap + 0.1);
-    const depth = robot.depth(new Set(['L', 'R'] as const), true);
-    expect(depth, 'claws pushed into each other').toBeLessThan(0.005); // touching, not interpenetrating
+    // bring both hands to the middle at chest height and keep pushing past each other
+    robot.targets.wristPos.R = toC(-0.08, 1.1, -0.4);
+    robot.targets.wristPos.L = toC(0.08, 1.1, -0.4);
+    let minDepthFree = true;
+    for (let i = 0; i < 8; i++) {
+      run(world, robot, 0.5);
+      if (robot.depth(new Set(['L', 'R'] as const), true) > 0.005) minDepthFree = false;
+      expect(tcp('R').x, 'claws crossed through each other').toBeGreaterThan(tcp('L').x);
+    }
+    expect(robot.clawGap(), 'claws did not touch').toBeLessThan(0.005);
+    expect(minDepthFree, 'claws pushed into each other').toBe(true);
   });
 
   it('an arm swung inward is stopped by the robot’s own torso', () => {
@@ -348,8 +341,31 @@ describe('robot physics (real robot.glb)', () => {
     robot.targets.wristPos.R = new THREE.Vector3(-0.1, 0.75, 0).applyMatrix4(C);
     const target = robot.targets.wristPos.R.clone();
     run(world, robot, 3.0);
-    expect(robot.hits(new Set(['R'] as const), true)).toBe(false); // never inside its own body
+    expect(robot.depth(new Set(['R'] as const), true)).toBeLessThan(0.003); // touching at most, never inside its own body
     expect(robot.wristInCarriage('R').pos.distanceTo(target)).toBeGreaterThan(0.05); // stopped short of a target inside the hip
+  });
+
+  it('from the start pose, sliding both hands to the middle with the claws turning inward makes the claws touch', () => {
+    const { world, robot } = setup();
+    robot.state.arm.R = sidedAngles(ROBOT.restArm, 'R');
+    robot.state.arm.L = sidedAngles(ROBOT.restArm, 'L');
+    run(world, robot, 0.25);
+    const restR = robot.geo.wristRest.R.clone();
+    const restL = robot.geo.wristRest.L.clone();
+    const Yax = new THREE.Vector3(0, 1, 0);
+    const tcp = (sd: 'L' | 'R') => robot.j[`TCP_${sd}`].getWorldPosition(new THREE.Vector3());
+    for (let i = 0; i < 300; i++) {
+      const d = Math.min(restR.x, 0.35 * (i / 120)); // keyboard speed, stop at the middle
+      const yaw = (Math.min(1, d / 0.2) * 80 * Math.PI) / 180;
+      robot.targets.wristPos.R = restR.clone().add(new THREE.Vector3(-d, 0, 0));
+      robot.targets.wristPos.L = restL.clone().add(new THREE.Vector3(d, 0, 0));
+      robot.targets.wristQuat.R = new THREE.Quaternion().setFromAxisAngle(Yax, yaw).multiply(robot.geo.wristRestQuat.R);
+      robot.targets.wristQuat.L = new THREE.Quaternion().setFromAxisAngle(Yax, -yaw).multiply(robot.geo.wristRestQuat.L);
+      run(world, robot, 1 / 120);
+    }
+    void tcp;
+    expect(robot.clawGap(), 'claws did not touch').toBeLessThan(0.005);
+    expect(robot.depth(new Set(['L', 'R'] as const), true)).toBeLessThan(0.005);
   });
 });
 

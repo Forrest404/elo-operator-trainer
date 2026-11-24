@@ -7,12 +7,10 @@ import { ROBOT } from '../config';
  * Joint frames match robot.glb: at zero, the arm hangs straight down (-Y) and the hand faces
  * forward (-Z).
  *
- * Because out/in comes first, the arm has two postures for most hand positions:
- *  - "elbow down": the usual posture,
- *  - "elbow out": the upper arm is rolled outward, so the elbow sticks out and the forearm comes
- *    back in. This is what lets the two hands meet in the middle in front of the chest without
- *    the upper arms hitting the torso.
- * The solver picks the posture closest to the arm's current pose, so it never flips suddenly.
+ * Because out/in comes first, the arm has two postures for most hand positions: the usual
+ * "elbow down" one, and "elbow out" (upper arm rolled outward, forearm coming back in). The solver
+ * stays in whichever posture the arm is already in and only changes when that one can't reach,
+ * so the arm never swings around to swap posture mid-move.
  *
  * Inputs are in the torso frame with the origin at the shoulder joint. The left arm is solved as
  * a mirror of the right arm.
@@ -99,12 +97,6 @@ function solveBranch(t: THREE.Vector3, q: THREE.Quaternion, branch: number, L1: 
   return armFK(out, L1, L2).wrist.distanceTo(t);
 }
 
-/** Hand this far (m) inside the shoulder line switches to the elbow-out posture; back out past RELEASE. */
-const ELBOW_OUT_ENTER = -0.08;
-const ELBOW_OUT_RELEASE = -0.03;
-/** Shoulder rolled out more than this (rad) means the arm is currently in the elbow-out posture. */
-const ELBOW_OUT_ABD = 0.6;
-
 const _a1: ArmAngles = { pitch: 0, abd: 0, elbow: 0, roll: 0, wristPitch: 0, wristYaw: 0 };
 const _a2: ArmAngles = { ..._a1 };
 
@@ -146,11 +138,10 @@ export function solveArm(
   const okOut = errOut < 1e-3;
   let useOut: boolean;
   if (okDown && okOut) {
-    // Both postures reach. When the hand comes inside the shoulder line (toward the middle), stick
-    // the elbow out, like a person bringing their hands together; otherwise keep the elbow down.
-    // Hysteresis around the switch point so the arm doesn't keep changing posture.
-    const wasOut = !!cur && cur.abd > ELBOW_OUT_ABD;
-    useOut = t.x < (wasOut ? ELBOW_OUT_RELEASE : ELBOW_OUT_ENTER);
+    // Both postures reach: stay in the one the arm is already in (never swap mid-move). Starting
+    // fresh, use the usual elbow-down posture.
+    const dist = (x: ArmAngles) => Math.abs(x.abd - cur!.abd) + Math.abs(x.pitch - cur!.pitch) + 0.5 * Math.abs(x.elbow - cur!.elbow);
+    useOut = cur ? dist(_a2) < dist(_a1) : false;
   } else if (okDown || okOut) useOut = okOut;
   else useOut = errOut < errDown;
   Object.assign(out, useOut ? _a2 : _a1);

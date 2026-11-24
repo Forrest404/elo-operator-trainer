@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RAPIER, ROBOT_GROUPS } from '../physics/Physics';
-import { ROBOT, PHYSICS, CLUTCH } from '../config';
+import { ROBOT, PHYSICS, CLUTCH, CART } from '../config';
 import { solveArm, sidedAngles, shoulderRotation, type ArmAngles, type Side } from './ArmIK';
 import type { RobotCommand } from '../app/Controls';
 import { mergeRigid } from '../render/merge';
@@ -101,8 +101,11 @@ export class Robot {
   readonly reached: Record<Side, boolean> = { L: true, R: true };
   /** Arm follows the operator's hand only while engaged; paused arms wait to be "picked back up". */
   readonly engaged: Record<Side, boolean> = { L: true, R: true };
+  /** Cartesian hand command per arm (carriage frame), advanced toward the operator's hand each step. */
+  private cmd: Record<Side, { pos: THREE.Vector3; quat: THREE.Quaternion } | null> = { L: null, R: null };
   private blockedTime: Record<Side, number> = { L: 0, R: 0 };
   private lastWrist: Record<Side, THREE.Vector3> = { L: new THREE.Vector3(), R: new THREE.Vector3() };
+  private lastWristQ: Record<Side, THREE.Quaternion> = { L: new THREE.Quaternion(), R: new THREE.Quaternion() };
   /** Commanded jaw opening per side (servo set-point, motor-profiled). */
   readonly jawCmd: Record<Side, Axis> = { L: { pos: ROBOT.gripper.travel, vel: 0 }, R: { pos: ROBOT.gripper.travel, vel: 0 } };
   onArmPaused: (side: Side, why: 'stuck' | 'too far') => void = () => {};
@@ -251,7 +254,8 @@ export class Robot {
     };
     const C = RAPIER.ColliderDesc;
     const column = kin('JNT_Shaft', [C.cuboid(0.028, 0.265, 0.028).setTranslation(0, -0.115, 0)], 'column');
-    const torso = kin('JNT_Hip', [C.ball(0.104), C.cuboid(0.16, 0.1225, 0.105).setTranslation(0, 0.205, 0)], 'torso');
+    // torso: rounded box matching the model's 6 cm rounded edges
+    const torso = kin('JNT_Hip', [C.ball(0.104), C.roundCuboid(0.1, 0.0625, 0.045, 0.06).setTranslation(0, 0.205, 0)], 'torso');
     const head = kin('JNT_HeadTilt', [C.cylinder(0.088, 0.095).setRotation(new THREE.Quaternion().setFromAxisAngle(Z, Math.PI / 2))], 'head');
     const armBodies: Record<Side, number[]> = { L: [], R: [] };
     for (const s of SIDES) {
@@ -334,6 +338,7 @@ export class Robot {
     this.targets.wristQuat = { L: null, R: null };
     this.grip = { L: 0, R: 0 };
     this.engaged.L = this.engaged.R = true;
+    this.cmd = { L: null, R: null };
     this.blockedTime = { L: 0, R: 0 };
     for (const sd of SIDES) Object.assign(this.jawCmd[sd], { pos: ROBOT.gripper.travel, vel: 0 });
     Object.assign(this.vel, { shaft: 0, hip: 0, pan: 0, tilt: 0 });
@@ -458,59 +463,108 @@ export class Robot {
           this.onArmResumed(side);
         }
       }
-      let goal: ArmAngles;
-      let reached = true;
-      if (p && q && this.engaged[side]) {
-        _v.copy(p).sub(this.geo.hipInCarriage).applyQuaternion(hipQInv).sub(this.geo.shoulder[side]);
-        _q4.copy(hipQInv).multiply(q);
-        reached = solveArm(_v, _q4, side, _angles, this.geo.L1, this.geo.L2, R.arm, a).reached;
-        goal = _angles;
-      } else {
-        // paused (or no target): brake every joint smoothly to a stop where it is
-        goal = _brake;
-        for (const k of ARM_KEYS) _brake[k] = a[k] + (Math.sign(va[k]) * va[k] * va[k]) / (2 * LIMS[k].amax);
-      }
-      // synchronised motion: every joint is slowed so they all arrive together (consistent hand path,
-      // no joint racing ahead and swinging the claw into a surface)
-      let tMax = 0;
-      for (const k of ARM_KEYS) tMax = Math.max(tMax, Math.abs(goal[k] - a[k]) / LIMS[k].vmax);
+      const group = side === 'L' ? ARM_L : ARM_R;
       const from = { ...a };
+      // joint step toward `goal` with servo limits; all joints synchronised so the hand path stays consistent
+      const stepJoints = (goal: ArmAngles, next: ArmAngles, nextV: ArmAngles) => {
+        let tMax = 0;
+        for (const k of ARM_KEYS) tMax = Math.max(tMax, Math.abs(goal[k] - from[k]) / LIMS[k].vmax);
+        for (const k of ARM_KEYS) {
+          const share = tMax > 1e-6 ? Math.abs(goal[k] - from[k]) / LIMS[k].vmax / tMax : 1;
+          const lim = { vmax: LIMS[k].vmax * Math.max(0.05, share), amax: LIMS[k].amax * Math.max(0.05, share) };
+          const r = motor(from[k], va[k], goal[k], lim, dt);
+          next[k] = r.pos;
+          nextV[k] = r.vel;
+        }
+      };
+      // collision test for a candidate pose (if already touching something: only allow not going deeper)
+      // a pose is fine if it doesn't press into anything deeper than a thin contact skin (so the arm
+      // can rest on / slide along surfaces), or deeper than it already was
+      this.pose();
+      const d0 = was[side] ? this.depth(group, true) : 0;
+      const poseOk = (cand: ArmAngles) => {
+        Object.assign(a, cand);
+        this.pose();
+        return this.depth(group, true) <= Math.max(d0, CONTACT_SKIN) + 1e-6;
+      };
+      let free = true;
+      let reached = true;
       const next = {} as ArmAngles;
       const nextV = {} as ArmAngles;
-      for (const k of ARM_KEYS) {
-        const share = tMax > 1e-6 ? Math.abs(goal[k] - a[k]) / LIMS[k].vmax / tMax : 1;
-        const lim = { vmax: LIMS[k].vmax * Math.max(0.05, share), amax: LIMS[k].amax * Math.max(0.05, share) };
-        const r = motor(a[k], va[k], goal[k], lim, dt);
-        next[k] = r.pos;
-        nextV[k] = r.vel;
-      }
-      const group = side === 'L' ? ARM_L : ARM_R;
-      let free = this.tryMove((k) => {
-        for (const key of ARM_KEYS) a[key] = lerp(from[key], next[key], k);
-      }, group, was[side], true);
-      if (free) Object.assign(va, nextV);
-      else {
-        // slide: keep whichever joints can still move without touching anything (or, if already
-        // overlapping, without going deeper); stall the rest
-        const ok = was[side] ? (() => { this.pose(); const d0 = this.depth(group, true); return () => this.depth(group, true) <= d0 + 1e-5; })() : () => !this.hits(group, true);
-        for (const key of ARM_KEYS) {
-          const keep = a[key];
-          a[key] = next[key];
-          this.pose();
-          if (!ok()) {
-            a[key] = keep;
-            va[key] = 0;
-          } else va[key] = nextV[key];
+
+      if (p && q && this.engaged[side]) {
+        // Cartesian servoing: the robot's hand follows a command point that moves in a straight line
+        // toward the operator's hand at a bounded speed (never far ahead of the real hand). Each step
+        // the joints are solved for that point. If the step would touch something, the hand slides
+        // along it (the blocked direction is dropped) or stops -- it never swings around an obstacle.
+        const wNow = this.wristInCarriage(side);
+        let cmd = this.cmd[side];
+        if (!cmd) cmd = this.cmd[side] = { pos: wNow.pos.clone(), quat: wNow.quat.clone() };
+        const maxStep = CART.speed * dt;
+        const ang = cmd.quat.angleTo(q);
+        const candQuat = _q6.copy(cmd.quat).slerp(q, ang > 1e-6 ? Math.min(1, (CART.turnRate * dt) / ang) : 1);
+        // Free: the command advances in a straight line toward the operator's hand. Pressed against
+        // something: plan from where the hand really is, trying slide directions a short reach away
+        // (toward the operator's hand; eased forward around the body, like reaching out a little to
+        // bring your hands together; with one direction dropped; or just turning the wrist in place).
+        const base = this.blocked[side] ? wNow.pos : cmd.pos;
+        const tries: THREE.Vector3[] = [];
+        if (!this.blocked[side]) {
+          const step = _v5.copy(p).sub(cmd.pos);
+          const len = step.length();
+          if (len > maxStep) step.multiplyScalar(maxStep / len);
+          tries.push(step.clone());
         }
-        this.pose();
-        free = ARM_KEYS.every((key) => Math.abs(a[key] - next[key]) < 1e-9);
+        const toward = new THREE.Vector3().copy(p).sub(wNow.pos);
+        const reach = Math.min(CART.slideLead, toward.length());
+        const dir = toward.lengthSq() > 1e-12 ? toward.clone().normalize() : new THREE.Vector3();
+        const fwd = new THREE.Vector3(0, 0, -1);
+        for (const d of [dir, dir.clone().add(fwd).normalize(), fwd, dir.clone().setX(0), dir.clone().setY(0), dir.clone().setZ(0)]) {
+          if (d.lengthSq() > 1e-12) tries.push(d.clone().normalize().multiplyScalar(d === fwd ? CART.slideLead * 0.5 : reach));
+        }
+        tries.push(new THREE.Vector3());
+        let accepted = -1;
+        for (let i = 0; i < tries.length; i++) {
+          const pos = _v6.copy(base).add(tries[i]);
+          if (pos.distanceTo(wNow.pos) > CART.maxLead && pos.distanceTo(wNow.pos) > base.distanceTo(wNow.pos)) continue; // don't run ahead of the real hand
+          _v.copy(pos).sub(this.geo.hipInCarriage).applyQuaternion(hipQInv).sub(this.geo.shoulder[side]);
+          _q4.copy(hipQInv).multiply(candQuat);
+          const r = solveArm(_v, _q4, side, _angles, this.geo.L1, this.geo.L2, R.arm, from);
+          stepJoints(_angles, next, nextV);
+          if (poseOk(next)) {
+            Object.assign(va, nextV);
+            cmd.pos.copy(pos);
+            cmd.quat.copy(candQuat);
+            reached = r.reached;
+            accepted = i;
+            break;
+          }
+        }
+        if (accepted < 0) {
+          Object.assign(a, from); // stalled against something
+          for (const k of ARM_KEYS) va[k] = 0;
+          this.pose();
+        }
+        free = accepted === 0 && !this.blocked[side];
+      } else {
+        // paused (or no target): brake every joint smoothly to a stop where it is
+        this.cmd[side] = null;
+        for (const k of ARM_KEYS) _brake[k] = a[k] + (Math.sign(va[k]) * va[k] * va[k]) / (2 * LIMS[k].amax);
+        stepJoints(_brake, next, nextV);
+        if (poseOk(next)) Object.assign(va, nextV);
+        else {
+          Object.assign(a, from);
+          for (const k of ARM_KEYS) va[k] = 0;
+          this.pose();
+          free = false;
+        }
       }
       this.blocked[side] = !free;
-      // "stuck" = touching something AND the hand isn't getting anywhere (sliding around an
-      // obstacle, e.g. pitching forward to clear the torso, is progress, not stuck)
-      const wNow = this.wristInCarriage(side).pos;
-      const progress = wNow.distanceTo(this.lastWrist[side]);
-      this.lastWrist[side].copy(wNow);
+      // "stuck" = touching something AND the hand isn't getting anywhere (sliding along a surface is progress)
+      const wAfter = this.wristInCarriage(side);
+      const progress = wAfter.pos.distanceTo(this.lastWrist[side]) + 0.1 * wAfter.quat.angleTo(this.lastWristQ[side]);
+      this.lastWrist[side].copy(wAfter.pos);
+      this.lastWristQ[side].copy(wAfter.quat);
       this.blockedTime[side] = free || progress > 0.0005 ? 0 : this.blockedTime[side] + dt;
       this.reached[side] = reached && free;
     }
@@ -600,6 +654,23 @@ export class Robot {
     return false;
   }
 
+  /** Closest distance (m) between the left and right claws' jaws (0 = touching). */
+  clawGap() {
+    const pose = (p: Probe, v: THREE.Vector3, q: THREE.Quaternion) =>
+      _m.compose(p.pos, p.rot, _one).premultiply(p.node.matrixWorld).decompose(v, q, _ps);
+    const jaws = (sd: Side) => this.probes.filter((p) => p.group === sd && p.node.name.startsWith('JNT_Finger'));
+    let best = Infinity;
+    for (const a of jaws('L')) {
+      pose(a, _pv, _pq);
+      for (const b of jaws('R')) {
+        pose(b, _ov, _oq);
+        const ct = a.shape.contactShape(_pv, _pq, b.shape, _ov, _oq, 1);
+        if (ct) best = Math.min(best, ct.distance);
+      }
+    }
+    return Math.max(0, best);
+  }
+
   /** Total penetration depth (m) of the probes in `groups` into fixed geometry (and, optionally, the robot itself). */
   depth(groups: ReadonlySet<ProbeGroup>, includeSelf = false) {
     let sum = 0;
@@ -635,7 +706,7 @@ export class Robot {
       const d0 = this.depth(groups, includeSelf);
       apply(1);
       this.pose();
-      if (this.depth(groups, includeSelf) <= d0 + 1e-5) return true;
+      if (this.depth(groups, includeSelf) <= Math.max(d0, CONTACT_SKIN) + 1e-6) return true;
       apply(0);
       this.pose();
       return false;
@@ -703,6 +774,8 @@ export class Robot {
   }
 }
 
+/** Parts already touching may slide along a surface within this contact depth (m), never deeper. */
+const CONTACT_SKIN = 0.002;
 const ARM_KEYS = ['pitch', 'abd', 'elbow', 'roll', 'wristPitch', 'wristYaw'] as const;
 const zeroArm = (): ArmAngles => ({ pitch: 0, abd: 0, elbow: 0, roll: 0, wristPitch: 0, wristYaw: 0 });
 const _brake: ArmAngles = zeroArm();
@@ -744,6 +817,9 @@ const _ps = new THREE.Vector3();
 
 
 const _q = new THREE.Quaternion();
+const _q6 = new THREE.Quaternion();
+const _v5 = new THREE.Vector3();
+const _v6 = new THREE.Vector3();
 const _qs = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _q3 = new THREE.Quaternion();

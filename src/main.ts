@@ -426,6 +426,15 @@ async function main() {
       cmd = zeroCommand();
     }
     robot.grip = { L: cmd.gripL, R: cmd.gripR };
+    // Desktop: there's no real hand to put back, so a paused arm's virtual hand snaps back onto the
+    // robot's hand (the hands simply stop at contact). In VR the operator puts their hand back.
+    if (!xr && state === 'run') {
+      for (const s of SIDES) {
+        if (robot.engaged[s]) continue;
+        const w = robot.wristInCarriage(s).pos.clone().sub(calOffset[s]).applyMatrix4(calib.Oinv);
+        desktop.snapHand(HAND[s], w);
+      }
+    }
 
     // --- physics (fixed 120 Hz)
     const alpha = stepper.advance(dt, (h) => {

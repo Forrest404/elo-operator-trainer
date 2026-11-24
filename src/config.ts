@@ -23,11 +23,11 @@ export const ROBOT = {
   arm: {
     pitch: { min: -60 * D, max: 180 * D },
     /** Shoulder out/in. Inward (negative) far enough for the hands to meet in front of the chest. */
-    abd: { min: -75 * D, max: 120 * D },
+    abd: { min: -90 * D, max: 120 * D },
     elbow: { min: 0, max: 135 * D },
     roll: { min: -170 * D, max: 170 * D },
     wristPitch: { min: -85 * D, max: 85 * D },
-    wristYaw: { min: -60 * D, max: 60 * D },
+    wristYaw: { min: -90 * D, max: 90 * D },
     /** Servo-like motor limits (rad/s, rad/s^2): shoulder joints, elbow, and the three wrist joints. */
     motor: {
       shoulder: { vmax: 75 * D, amax: 300 * D },
@@ -38,7 +38,7 @@ export const ROBOT = {
   /** Arm pose the operator aligns their hands to before starting. */
   /** Right-arm convention (the left arm is mirrored). roll = -90 deg: jaws close side to side,
    *  like a hand holding a controller, with the wrist camera on the outer side. */
-  restArm: { pitch: 0.12, abd: 0.06, elbow: 1.5, roll: -Math.PI / 2, wristPitch: 0, wristYaw: 0 },
+  restArm: { pitch: 0.35, abd: 0.06, elbow: 1.5, roll: -Math.PI / 2, wristPitch: 0, wristYaw: 0 },
 
   gripper: {
     /** Each jaw travels this far from closed (total opening = 2x). */
@@ -101,6 +101,18 @@ export const CLUTCH = {
   /** Resume when the hand is back within this distance (m) and angle (rad) of the robot's hand. */
   resumeDist: 0.06,
   resumeAngle: 35 * D,
+};
+
+/** Cartesian hand servoing: how the robot's hand follows the operator's hand. */
+export const CART = {
+  /** Max hand speed (m/s) along a straight line toward the operator's hand. */
+  speed: 0.6,
+  /** Max hand turning rate (rad/s). */
+  turnRate: 3.0,
+  /** The command point never runs more than this (m) ahead of the real hand. */
+  maxLead: 0.06,
+  /** ...and no more than this (m) while sliding along something. */
+  slideLead: 0.02,
 };
 
 export const OPERATOR = {
