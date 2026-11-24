@@ -9,7 +9,8 @@
     "preview": "vite preview --host",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "dev:local": "NO_SSL=1 vite --port 5174 --strictPort"
+    "dev:local": "NO_SSL=1 vite --port 5174 --strictPort",
+    "preview:local": "NO_SSL=1 vite preview --port 4174 --strictPort"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

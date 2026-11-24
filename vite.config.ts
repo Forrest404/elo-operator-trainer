@@ -1,10 +1,80 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import basicSsl from '@vitejs/plugin-basic-ssl';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+
+/**
+ * Offline support: after the build, write dist/sw.js, a service worker that pre-caches every file of
+ * this build (app code, physics engine, kitchen + robot models, icons). Its version is a hash of the
+ * build, so a new deploy installs a fresh cache in the background and takes over on the next launch.
+ */
+function offlineCache(): Plugin {
+  let outDir = 'dist';
+  return {
+    name: 'elo-offline-cache',
+    apply: 'build',
+    configResolved(c) {
+      outDir = c.build.outDir;
+    },
+    closeBundle() {
+      const files: string[] = [];
+      const walk = (dir: string) => {
+        for (const f of readdirSync(dir)) {
+          const p = join(dir, f);
+          if (statSync(p).isDirectory()) walk(p);
+          else files.push(relative(outDir, p).split(sep).join('/'));
+        }
+      };
+      walk(outDir);
+      const precache = files.filter((f) => f !== 'sw.js' && !f.startsWith('.well-known/')).sort();
+      const hash = createHash('sha256').update(SW_TEMPLATE);
+      for (const f of precache) hash.update(f).update(readFileSync(join(outDir, f)));
+      const version = hash.digest('hex').slice(0, 12);
+      const urls = ['./', ...precache.map((f) => './' + f)];
+      writeFileSync(join(outDir, 'sw.js'), SW_TEMPLATE.replace('__VERSION__', version).replace('__URLS__', JSON.stringify(urls)));
+      console.log(`offline cache: ${precache.length} files, version ${version}`);
+    },
+  };
+}
+
+const SW_TEMPLATE = `/* ELO Operator Trainer offline cache (generated at build time) */
+const CACHE = 'elo-__VERSION__';
+const URLS = __URLS__;
+
+self.addEventListener('install', (e) => {
+  // download this whole version in the background; it takes over on the next launch
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(URLS)));
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('elo-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
+});
+
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  // the app shell for page loads; everything else straight from the cache, network as a fallback
+  const key = req.mode === 'navigate' ? './index.html' : req;
+  e.respondWith(
+    caches.open(CACHE).then((c) =>
+      c.match(key, { ignoreSearch: true, ignoreVary: true }).then((hit) => hit || fetch(req).then((res) => {
+        if (res.ok && req.mode !== 'navigate') c.put(req, res.clone());
+        return res;
+      })),
+    ),
+  );
+});
+`;
 
 // HTTPS is required for WebXR on the Quest browser when served over the LAN.
 export default defineConfig(({ command }) => ({
   base: './',
-  plugins: command === 'serve' && process.env.NO_SSL !== '1' ? [basicSsl()] : [],
+  plugins: [...(command === 'serve' && process.env.NO_SSL !== '1' ? [basicSsl()] : []), offlineCache()],
   server: { port: 5173, host: true },
   build: { target: 'es2022', chunkSizeWarningLimit: 4000 },
   optimizeDeps: { exclude: ['@dimforge/rapier3d-compat'] },

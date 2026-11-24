@@ -1,7 +1,35 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "sim", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:local"], "port": 5174 },
-    { "name": "sim-quest", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--", "--strictPort"], "port": 5173, "url": "https://localhost:5173" }
+    {
+      "name": "sim",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev:local"
+      ],
+      "port": 5174
+    },
+    {
+      "name": "sim-quest",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--",
+        "--strictPort"
+      ],
+      "port": 5173,
+      "url": "https://localhost:5173"
+    },
+    {
+      "name": "sim-prod",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "preview:local"
+      ],
+      "port": 4174
+    }
   ]
 }

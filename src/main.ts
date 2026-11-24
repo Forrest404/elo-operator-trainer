@@ -637,6 +637,12 @@ function buildHelp() {
     '</table><p>On a Quest: open this page in the browser and press <b>Enter VR</b>.</p>';
 }
 
+// Offline: cache the whole simulator on the device (production builds only). The first launch with
+// Wi-Fi fills the cache; after that it starts without a connection and updates when online.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('offline cache unavailable', e)));
+}
+
 main().catch((e) => {
   console.error(e);
   setLoading('Failed to start: ' + (e?.message ?? e));
