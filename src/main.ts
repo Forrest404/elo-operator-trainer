@@ -12,7 +12,8 @@ import { XRInput } from './input/XRInput';
 import { DesktopInput, DESKTOP_HELP } from './input/DesktopInput';
 import { ButtonEdges, type InputState } from './input/InputState';
 import { mapControls, transition, zeroCommand, type AppState } from './app/Controls';
-import { Calibration, handsAligned, panTilt, humanLean, robotLean, leanPoint } from './app/Calibration';
+import { Calibration, handsAligned, panTilt, humanLean, robotLean } from './app/Calibration';
+import { firstPersonCorrection, blendRigid, ease } from './app/ViewRig';
 import { CleanupTask, type TaskItem } from './task/CleanupTask';
 import { Panel } from './ui/Panel';
 import { drawMenu, drawAlign, drawHud, drawResults } from './ui/Screens';
@@ -108,7 +109,10 @@ async function main() {
   const edges = new ButtonEdges();
   const calib = new Calibration();
   let state: AppState = 'menu';
-  let chase = false;
+  // camera: 1 = third person (chase), 0 = in the robot's head. Starts in third person on the menu.
+  let camTarget = 1;
+  let camBlend = 1;
+  const CAM_FLY_S = 1.4;
   let task = newTask();
   const best = () => {
     const v = localStorage.getItem('elo.best');
@@ -134,6 +138,14 @@ async function main() {
     anchor.add(p.mesh);
   }
   align.mesh.position.y += 0.25;
+  menu.mesh.position.set(0, eye.y + 0.3, eye.z - 1.35); // above the robot's head, seen from the chase camera
+
+  // The robot's own head is hidden from its own eye camera (layer 3), so first person never sees
+  // the inside of the drum or yoke. Shadows still include it.
+  const OWN_HEAD_LAYER = 3;
+  robot.j.JNT_HeadPan.traverse((o) => ((o as THREE.Mesh).isMesh ? o.layers.set(OWN_HEAD_LAYER) : 0));
+  sun.shadow.camera.layers.enable(OWN_HEAD_LAYER);
+  camera.layers.enable(OWN_HEAD_LAYER);
 
   // ghost hands: translucent copies of the robot's grippers at the rest pose
   const ghostMat = new THREE.MeshBasicMaterial({ color: '#59d7ff', transparent: true, opacity: 0.35, depthWrite: false });
@@ -265,8 +277,9 @@ async function main() {
   const tmpV = new THREE.Vector3();
   const tmpQ = new THREE.Quaternion();
   const tmpA = new THREE.Vector3();
-  const tmpB = new THREE.Vector3();
-  const tmpC = new THREE.Vector3();
+  const tmpM = new THREE.Matrix4();
+  const chaseRig = new THREE.Matrix4();
+  const fpRig = new THREE.Matrix4();
   const rigM = new THREE.Matrix4();
   const chaseM = new THREE.Matrix4();
   let cmd = zeroCommand();
@@ -344,11 +357,12 @@ async function main() {
     if (state === 'align' && prev !== 'align') {
       yawPending = true;
       calib.unlock();
+      camTarget = 0; // fly into the robot's head
     }
     if (state === 'menu' && prev !== 'menu') {
       calib.unlock();
       yawPending = true;
-      chase = false;
+      camTarget = 1; // fly back out to third person
     }
     if (t.calibrate) {
       calib.lock();
@@ -359,7 +373,7 @@ async function main() {
       task.start();
       say('Go! Clear the trash, then the dishes.');
     }
-    if (t.toggleCamera) chase = !chase;
+    if (t.toggleCamera) camTarget = camTarget > 0.5 ? 0 : 1;
 
     // --- operator -> robot targets
     const headC = toCarriage(input.head.pos, new THREE.Vector3());
@@ -412,23 +426,31 @@ async function main() {
     const C = robot.carriageMatrix();
     anchor.matrix.copy(C);
     anchor.matrixWorldNeedsUpdate = true;
-    if (chase) {
-      const o = OPERATOR.chaseOffset;
-      rigM.multiplyMatrices(C, chaseM.makeTranslation(o.x, o.y, o.z)).multiply(calib.O);
-      // keep the chase camera inside the room
-      const hw = tmpV.copy(input.head.pos).applyMatrix4(rigM);
-      const cx = THREE.MathUtils.clamp(hw.x, -2.8, 2.8) - hw.x;
-      const cz = THREE.MathUtils.clamp(hw.z, -2.3, 2.3) - hw.z;
-      rigM.premultiply(chaseM.makeTranslation(cx, 0, cz));
-    } else {
-      // First person: keep the camera on the robot's real eye while leaning. If the robot's lean
-      // lags or is blocked by a counter, the view stays with the robot instead of passing through.
-      const lean = humanLean(headC, eye, OPERATOR.hipToEye);
-      const robotEye = leanPoint(eye, robot.geo.hipInCarriage, robot.state.hip, tmpA);
-      const humanEye = leanPoint(eye, tmpB.copy(eye).setY(eye.y - OPERATOR.hipToEye), lean, tmpC);
-      const c = robotEye.sub(humanEye);
-      rigM.multiplyMatrices(C, chaseM.makeTranslation(c.x, c.y, c.z)).multiply(calib.O);
-    }
+    // third-person rig: behind and above the robot, kept inside the room
+    const o = OPERATOR.chaseOffset;
+    chaseRig.multiplyMatrices(C, chaseM.makeTranslation(o.x, o.y, o.z)).multiply(calib.O);
+    const hw = tmpV.copy(input.head.pos).applyMatrix4(chaseRig);
+    const cx = THREE.MathUtils.clamp(hw.x, -2.8, 2.8) - hw.x;
+    const cz = THREE.MathUtils.clamp(hw.z, -2.3, 2.3) - hw.z;
+    chaseRig.premultiply(chaseM.makeTranslation(cx, 0, cz));
+    // first-person rig: camera locked to the robot's eye, head/neck limits stop the view
+    const eyeNow = robot.j.EYE_Cam.getWorldPosition(tmpA).applyMatrix4(tmpM.copy(C).invert());
+    const H = ROBOT.head;
+    const headBlocked = robot.blocked.body;
+    const stop = headBlocked
+      ? { pan: Math.abs(robot.targets.pan - robot.state.pan) > 0.03 ? robot.state.pan : undefined,
+          tilt: Math.abs(robot.targets.tilt - robot.state.tilt) > 0.03 ? robot.state.tilt : undefined }
+      : {};
+    firstPersonCorrection(headC, headQC, eyeNow, { panMin: H.panMin, panMax: H.panMax, tiltMin: H.tiltMin, tiltMax: H.tiltMax }, stop, tmpM);
+    fpRig.multiplyMatrices(C, tmpM).multiply(calib.O);
+    // fly between them
+    camBlend = THREE.MathUtils.clamp(camBlend + Math.sign(camTarget - camBlend) * (dt / CAM_FLY_S), 0, 1);
+    if (Math.abs(camTarget - camBlend) < 1e-3) camBlend = camTarget;
+    const k = ease(camBlend);
+    blendRigid(fpRig, chaseRig, k, rigM);
+    // hide the robot's own head once the camera is inside it
+    if (camBlend < 0.35) camera.layers.disable(OWN_HEAD_LAYER);
+    else camera.layers.enable(OWN_HEAD_LAYER);
     rig.matrix.copy(rigM);
     rig.matrixWorldNeedsUpdate = true;
 
@@ -468,7 +490,8 @@ async function main() {
       if (task.finished && results.mesh.visible && frameNo % 30 === 1) drawResults(results, task, best(), newBest, xr);
     }
     const motion = Math.min(1, robot.speed / ROBOT.base.maxSpeed + Math.abs(robot.base.angvel().y) / ROBOT.base.maxTurnRate);
-    (vignette.material as THREE.ShaderMaterial).uniforms.strength.value = state === 'run' && !chase ? motion * 0.75 : 0;
+    const flying = camBlend > 0 && camBlend < 1 ? Math.sin(Math.PI * camBlend) * 0.6 : 0; // comfort while the camera flies
+    (vignette.material as THREE.ShaderMaterial).uniforms.strength.value = Math.max(flying, state === 'run' && camBlend === 0 ? motion * 0.75 : 0);
 
     renderer.render(scene, camera);
   });

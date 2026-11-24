@@ -15,7 +15,8 @@ export const ROBOT = {
 
   shaft: { min: 0, max: 0.3, rest: 0.12, speed: 0.12 },
   hip: { min: 0, max: 40 * D, speed: 50 * D },
-  head: { panMin: -100 * D, panMax: 100 * D, tiltMin: -45 * D, tiltMax: 30 * D, speed: 240 * D },
+  /** Neck pan and head tilt limits. The first-person view stops at these, like the real head. */
+  head: { panMin: -90 * D, panMax: 90 * D, tiltMin: -40 * D, tiltMax: 35 * D, speed: 360 * D },
 
   /** Arm joint limits (right arm; left arm is mirrored). */
   arm: {

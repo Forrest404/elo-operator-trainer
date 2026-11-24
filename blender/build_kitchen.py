@@ -546,7 +546,7 @@ bottle(TX + 0.5, TY + 0.25, TTOP)
 takeaway(TX - 0.1, TY - 0.22, TTOP)
 banana(X0 + 0.32, 0.75, LTOP)
 
-spawn = empty('SPAWN_Robot', (-0.6, -1.6, 0), PH, size=0.3, display='SINGLE_ARROW')
+spawn = empty('SPAWN_Robot', (-0.6, -1.0, 0), PH, size=0.3, display='SINGLE_ARROW')
 
 # ================= EXPORT =================
 bpy.context.view_layer.update()
