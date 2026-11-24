@@ -176,6 +176,28 @@ describe('robot physics (real robot.glb)', () => {
     expect(wrist.z).toBeLessThan(-0.05); // and it is above the table, not beside it
   });
 
+  it('a claw pointed down at a table stops with its jaw tips on the surface, not through it', () => {
+    const { world, robot } = setup();
+    robot.state.arm.R = sidedAngles(ROBOT.restArm, 'R');
+    robot.state.arm.L = sidedAngles(ROBOT.restArm, 'L');
+    fixedBox(world, [0, 0.73, -0.55], [0.6, 0.02, 0.5]); // table top at 0.75 m
+    run(world, robot, 0.3);
+    robot.root.updateMatrixWorld(true);
+    const C = robot.carriageMatrix().invert();
+    // fingers pointing straight down, wrist 10 cm above the table: the jaws (~19 cm long) would go 9 cm into it
+    robot.targets.wristPos.R = new THREE.Vector3(0.27, 0.85, -0.45).applyMatrix4(C);
+    robot.targets.wristQuat.R = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2).multiply(robot.geo.wristRestQuat.R);
+    run(world, robot, 2.0);
+    for (const f of ['A', 'B']) {
+      const tip = robot.j[`JNT_Finger${f}_R`].localToWorld(new THREE.Vector3(0, -0.092, 0));
+      expect(tip.y, `jaw ${f} tip went into the table`).toBeGreaterThan(0.74);
+    }
+    expect(robot.blocked.R).toBe(true);
+    // the claw did reach the table (stopped on it, not far above it)
+    const tipA = robot.j.JNT_FingerA_R.localToWorld(new THREE.Vector3(0, -0.092, 0));
+    expect(tipA.y).toBeLessThan(0.78);
+  });
+
   it('driving into a table edge stops the robot when its column reaches the table', () => {
     const { world, robot } = setup();
     fixedBox(world, [0, 0.73, -1.2], [0.8, 0.02, 0.5]); // top only (base fits under it), edge at z = -0.7

@@ -271,6 +271,15 @@ export class Robot {
         );
         params.limitsEnabled = true;
         params.limits = [-0.012, G.travel];
+        // the jaws are part of the claw's collision check too: the arm stops when a jaw tip touches
+        // a table or counter (otherwise the palm-driven joint would drag the jaw through it)
+        this.probes.push({
+          node,
+          shape: C.cuboid(0.021, 0.046, 0.012).shape,
+          pos: new THREE.Vector3(0, -0.046, dir * 0.012),
+          rot: new THREE.Quaternion(),
+          group: s,
+        });
         const joint = world.createImpulseJoint(params, palm.body, body, true) as RAPIER.PrismaticImpulseJoint;
         joint.configureMotorModel(RAPIER.MotorModel.ForceBased);
         this.fingers.push({ side: s, node, restLocal: this.rest.get(node)!.pos.clone(), dir, body, joint, anchorLocal });
