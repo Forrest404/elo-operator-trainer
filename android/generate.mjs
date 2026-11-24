@@ -22,8 +22,8 @@ twa.minSdkVersion = 23;
 twa.horizonOSAppMode = 'immersive'; // launch straight into WebXR
 twa.features = { ...twa.features, horizonPlatformSDK: { enabled: true } };
 twa.signingKey = { path: resolve('android/elo.keystore'), alias: 'android' };
-twa.appVersionCode = 1;
-twa.appVersionName = '1.0.0';
+twa.appVersionCode = 2;
+twa.appVersionName = '1.1.0';
 
 const manifestPath = join(out, 'twa-manifest.json');
 await twa.saveToFile(manifestPath);
