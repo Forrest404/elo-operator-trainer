@@ -102,6 +102,8 @@ export class Robot {
   /** Arm follows the operator's hand only while engaged; paused arms wait to be "picked back up". */
   readonly engaged: Record<Side, boolean> = { L: true, R: true };
   private blockedTime: Record<Side, number> = { L: 0, R: 0 };
+  /** Commanded jaw opening per side (servo set-point, motor-profiled). */
+  readonly jawCmd: Record<Side, Axis> = { L: { pos: ROBOT.gripper.travel, vel: 0 }, R: { pos: ROBOT.gripper.travel, vel: 0 } };
   onArmPaused: (side: Side, why: 'stuck' | 'too far') => void = () => {};
   onArmResumed: (side: Side) => void = () => {};
   /** Joint velocities (motor state). */
@@ -311,6 +313,7 @@ export class Robot {
     this.grip = { L: 0, R: 0 };
     this.engaged.L = this.engaged.R = true;
     this.blockedTime = { L: 0, R: 0 };
+    for (const sd of SIDES) Object.assign(this.jawCmd[sd], { pos: ROBOT.gripper.travel, vel: 0 });
     Object.assign(this.vel, { shaft: 0, hip: 0, pan: 0, tilt: 0 });
     this.vel.arm.L = zeroArm();
     this.vel.arm.R = zeroArm();
@@ -521,18 +524,17 @@ export class Robot {
       l.body.setNextKinematicRotation(_q);
     }
 
-    // --- grippers: jaw motors run at servo speed; the trigger sets the squeeze force once they meet
-    // an object (velocity motor, force-limited), released = open at the same speed
+    // --- grippers: position-controlled servos. The trigger sets the commanded opening (0 = open,
+    // 1 = closed); the command moves at servo speed; meeting an object, the jaws push with a force
+    // proportional to how much further they're told to close (capped), like a real servo gripper.
     const G = R.gripper;
+    for (const side of SIDES) {
+      const want = G.travel + (G.closed - G.travel) * clamp(this.grip[side], 0, 1);
+      stepAxis(this.jawCmd[side], want, { vmax: G.speed, amax: G.accel }, dt);
+    }
     for (const f of this.fingers) {
-      const g = this.grip[f.side];
-      if (g > 0.05) {
-        f.joint.setMotorMaxForce(g * G.maxForce);
-        f.joint.configureMotorVelocity(-G.speed, 2000);
-      } else {
-        f.joint.setMotorMaxForce(G.openForce);
-        f.joint.configureMotorVelocity(G.speed, 2000);
-      }
+      f.joint.setMotorMaxForce(G.maxForce);
+      f.joint.configureMotorPosition(this.jawCmd[f.side].pos, G.stiffness, G.damping);
     }
   }
 

@@ -121,22 +121,33 @@ describe('robot physics (real robot.glb)', () => {
     expect(robot.state.jaw.R).toBeGreaterThan(0.04);
   });
 
-  it('holds a full 370 g can by friction at 20 N, and it slips out at 1.5 N', () => {
-    for (const [force, held] of [[20, true], [1.5, false]] as const) {
+  it('a full trigger holds a 370 g can by friction; a light press that barely touches it lets it slip', () => {
+    for (const [trigger, held] of [[1.0, true], [0.45, false]] as const) {
       const { world, robot } = setup();
       run(world, robot, 0.5); // open
       robot.root.updateMatrixWorld(true);
       const tcp = robot.j.TCP_R.getWorldPosition(new THREE.Vector3());
       const can = addCan(world, tcp, 0.37);
       can.setGravityScale(0, true); // hold it in place while the jaws close
-      const cmd = { ...zeroCommand(), gripR: force / 30 };
-      run(world, robot, 0.4, cmd);
+      const cmd = { ...zeroCommand(), gripR: trigger };
+      run(world, robot, 1.0, cmd);
       can.setGravityScale(1, true);
       const y0 = pos(can).y;
       run(world, robot, 1.5, cmd);
       const fell = y0 - pos(can).y;
-      if (held) expect(fell, 'can slipped while gripped at 20 N').toBeLessThan(0.01);
-      else expect(fell, 'can did not slip at 1.5 N').toBeGreaterThan(0.05);
+      if (held) expect(fell, 'can slipped with the trigger fully pressed').toBeLessThan(0.01);
+      else expect(fell, 'can did not slip with a light press').toBeGreaterThan(0.05);
+    }
+  });
+
+  it('the trigger sets how far the claw closes: half press = half closed, and it holds there', () => {
+    const G = ROBOT.gripper;
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      const { world, robot } = setup();
+      run(world, robot, 0.6, { ...zeroCommand(), gripR: t });
+      run(world, robot, 1.0, { ...zeroCommand(), gripR: t });
+      const expected = G.travel + (G.closed - G.travel) * t;
+      expect(robot.state.jaw.R, `trigger ${t}`).toBeCloseTo(expected, 2);
     }
   });
 

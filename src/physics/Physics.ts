@@ -25,6 +25,7 @@ export function createWorld() {
   const world = new RAPIER.World({ x: 0, y: PHYSICS.gravity, z: 0 });
   world.timestep = 1 / PHYSICS.hz;
   world.integrationParameters.numSolverIterations = PHYSICS.solverIterations;
+  world.integrationParameters.numInternalPgsIterations = PHYSICS.internalPgsIterations;
   return world;
 }
 

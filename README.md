@@ -27,7 +27,7 @@ It opens from a link in the Quest browser, so there's nothing to install.
 | **Left thumbstick** | Drive forward/back/left/right (mecanum base) |
 | **Right thumbstick** (left/right) | Turn |
 | Move your hands | Robot arms follow 1:1 (IK: shoulder 2‑DOF, elbow, 3‑axis wrist) |
-| **Triggers** | Close that gripper. Pull harder = more grip force (up to 30 N) |
+| **Triggers** | Close that claw as far as you pull: half pull = half closed. Squeezing an object harder = more grip force (up to 30 N) |
 | **B / A** (while running) | Shaft up / down |
 | Turn / tilt your head | Robot head pans / tilts |
 | Lean forward | Robot hip leans forward |

@@ -12,8 +12,8 @@ export function drawMenu(p: Panel, best: number | null, xr: boolean) {
   p.text('Operator Trainer', 260, 120, 64, '#fff', 600);
   p.text('Kitchen cleanup drill · physics simulation', 62, 180, 34, MUTED);
   const lines = xr
-    ? ['Left stick: drive   ·   Right stick: turn', 'Triggers: close grippers (harder pull = more force)', 'B / A: shaft up / down   ·   Lean forward: hip lean', 'Y: switch camera   ·   X: back to this menu']
-    : ['WASD drive · Q/E turn · R/F shaft · V lean', 'IJKL / U O move hand, [ ] , . tilt/roll (Shift = left)', 'M / N grip right / left · drag mouse to look', 'C: switch camera · Esc: back to this menu'];
+    ? ['Left stick: drive   ·   Right stick: turn', 'Triggers: close the claw as far as you pull (half = half closed)', 'B / A: shaft up / down   ·   Lean forward: hip lean', 'Y: switch camera   ·   X: back to this menu']
+    : ['WASD drive · Q/E turn · R/F shaft · V lean', 'IJKL / U O move hand, [ ] , . tilt/roll (Shift = left)', 'M / N squeeze claw (B / Z half) · drag mouse to look', 'C: switch camera · Esc: back to this menu'];
   lines.forEach((l, i) => p.text(l, 62, 260 + i * 50, 32, '#ddd'));
   p.button('start', 'Start', 62, 490, 300, 92);
   if (best != null) p.text(`Best score: ${best.toFixed(1)} s`, 400, 548, 34, MUTED);

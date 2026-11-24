@@ -13,7 +13,7 @@ export const DESKTOP_HELP = [
   ['Move right hand', 'I J K L (fwd/left/back/right), U / O (down/up)'],
   ['Move left hand', 'hold Shift + the same keys'],
   ['Tilt / roll hands', '[ ]  and  , .  (Shift for left)'],
-  ['Grip right / left', 'hold M / N'],
+  ['Claw right / left', 'hold M / N (full squeeze), B / Z (half)'],
   ['Lean forward', 'hold V'],
   ['Look around', 'drag with the mouse'],
   ['A (start) / X (menu) / Y (camera)', 'Enter / Esc / C'],
@@ -77,8 +77,9 @@ export class DesktopInput {
     s.right.secondary = !!k('KeyR'); // B: shaft up
     s.left.primary = !!k('Escape'); // X
     s.left.secondary = !!k('KeyC'); // Y
-    s.right.trigger = k('KeyM');
-    s.left.trigger = k('KeyN');
+    // analog trigger: M/N = fully pressed, B/Z = half pressed (claw closes halfway)
+    s.right.trigger = k('KeyM') ? 1 : k('KeyB') ? 0.5 : 0;
+    s.left.trigger = k('KeyN') ? 1 : k('KeyZ') ? 0.5 : 0;
 
     const hand = shift ? s.left : s.right;
     const side = shift ? 'left' : 'right';

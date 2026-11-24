@@ -42,10 +42,20 @@ export const ROBOT = {
   gripper: {
     /** Each jaw travels this far from closed (total opening = 2x). */
     travel: 0.045,
+    /** Fully closed jaw position (jaw pads touching). */
+    closed: -0.012,
+    /** Max squeeze force (N). */
     maxForce: 30,
-    openForce: 15,
-    /** Jaw motor speed (m/s per jaw): full close takes ~0.6 s, like the real servo gripper. */
+    /**
+     * Position-controlled servo: the trigger sets how closed the claw is (0 = open, 0.5 = halfway,
+     * 1 = closed). Squeezing an object past contact pushes with stiffness x overshoot, capped at maxForce,
+     * so a light press barely holds and a full press grips firmly (~30 N on a can or glass).
+     */
+    stiffness: 1000,
+    damping: 20,
+    /** Jaw motor speed (m/s per jaw) and acceleration: full close takes ~0.6 s, like a real servo gripper. */
     speed: 0.09,
+    accel: 0.6,
     fingerMass: 0.06,
     padFriction: 1.0,
   },
@@ -67,6 +77,8 @@ export const PHYSICS = {
   maxSubsteps: 3,
   gravity: -9.81,
   solverIterations: 8,
+  /** Inner solver iterations: stiffens joints and friction so a gripped object doesn't creep out. */
+  internalPgsIterations: 4,
   /** A dish breaks if it hits something faster than this (m/s). ~0.5 m drop. */
   dishBreakSpeed: 3.2,
   /** Robot hitting furniture faster than this counts as a collision penalty. */
