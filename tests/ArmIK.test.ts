@@ -83,6 +83,18 @@ describe('ArmIK', () => {
     }
   });
 
+  it('rest pose: jaws close side to side (left/right), mirrored on the two arms', () => {
+    // jaw A opens along the hand's -Z axis; at rest that axis must be horizontal and sideways
+    for (const side of ['R', 'L'] as const) {
+      const a = sidedAngles(ROBOT.restArm, side);
+      const { hand } = armFK(side === 'R' ? a : sidedAngles(a, 'L'));
+      // FK is in right-arm convention, where +X is "outward" for either arm once mirrored
+      const jaw = new THREE.Vector3(0, 0, -1).applyQuaternion(hand);
+      expect(Math.abs(jaw.x)).toBeGreaterThan(0.99);
+      expect(jaw.x).toBeGreaterThan(0); // camera / jaw A towards the outside
+    }
+  });
+
   it('rest pose puts the hands in front of the robot at waist height', () => {
     const { wrist } = armFK(ROBOT.restArm);
     expect(wrist.z).toBeLessThan(-0.15); // forward

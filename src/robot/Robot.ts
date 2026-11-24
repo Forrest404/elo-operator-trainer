@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RAPIER, ROBOT_GROUPS } from '../physics/Physics';
 import { ROBOT, PHYSICS } from '../config';
-import { solveArm, type ArmAngles, type Side } from './ArmIK';
+import { solveArm, sidedAngles, type ArmAngles, type Side } from './ArmIK';
 import type { RobotCommand } from '../app/Controls';
 import { mergeRigid } from '../render/merge';
 
@@ -22,7 +22,7 @@ export interface JointState {
   jaw: Record<Side, number>;
 }
 
-const restArm = (): ArmAngles => ({ ...ROBOT.restArm });
+const restArm = (side: Side): ArmAngles => sidedAngles(ROBOT.restArm, side, { ...ROBOT.restArm });
 
 /** Targets requested by the operator; the robot moves toward them at joint speed limits. */
 export interface RobotTargets {
@@ -68,7 +68,7 @@ export class Robot {
     hip: 0,
     pan: 0,
     tilt: 0,
-    arm: { L: restArm(), R: restArm() },
+    arm: { L: restArm('L'), R: restArm('R') },
     jaw: { L: ROBOT.gripper.travel, R: ROBOT.gripper.travel },
   };
   readonly targets: RobotTargets = {
@@ -138,8 +138,8 @@ export class Robot {
     this.geo.hipInCarriage = toLocal('JNT_Hip', this.j.JNT_Shaft);
     this.geo.eyeRest = toLocal('EYE_Cam', this.j.JNT_Shaft);
     // rest arm pose
-    this.state.arm.R = { ...ROBOT.restArm };
-    this.state.arm.L = { ...ROBOT.restArm, abd: -ROBOT.restArm.abd };
+    this.state.arm.R = restArm('R');
+    this.state.arm.L = restArm('L');
     this.applyPose();
     r.updateMatrixWorld(true);
     const shaftInv = new THREE.Quaternion();
@@ -286,8 +286,8 @@ export class Robot {
     this.base.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.base.setAngvel({ x: 0, y: 0, z: 0 }, true);
     Object.assign(this.state, { shaft: ROBOT.shaft.rest, hip: 0, pan: 0, tilt: 0 });
-    this.state.arm.R = { ...ROBOT.restArm };
-    this.state.arm.L = { ...ROBOT.restArm, abd: -ROBOT.restArm.abd };
+    this.state.arm.R = restArm('R');
+    this.state.arm.L = restArm('L');
     Object.assign(this.targets, { shaft: ROBOT.shaft.rest, hip: 0, pan: 0, tilt: 0 });
     this.targets.wristPos = { L: null, R: null };
     this.targets.wristQuat = { L: null, R: null };

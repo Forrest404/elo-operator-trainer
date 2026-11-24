@@ -8,6 +8,7 @@ import { zeroCommand } from '../src/app/Controls';
 import { inZone } from '../src/task/CleanupTask';
 import { loadGlb } from './helpers/assets';
 import { ROBOT } from '../src/config';
+import { sidedAngles } from '../src/robot/ArmIK';
 
 let kitchen: THREE.Group;
 let robotModel: THREE.Group;
@@ -157,8 +158,8 @@ describe('robot physics (real robot.glb)', () => {
 
   it('an arm pushed down into a table stops at the table surface', () => {
     const { world, robot } = setup();
-    robot.state.arm.R = { ...ROBOT.restArm }; // forearms forward, hands above table height
-    robot.state.arm.L = { ...ROBOT.restArm, abd: -ROBOT.restArm.abd };
+    robot.state.arm.R = sidedAngles(ROBOT.restArm, 'R'); // forearms forward, hands above table height
+    robot.state.arm.L = sidedAngles(ROBOT.restArm, 'L');
     fixedBox(world, [0, 0.73, -0.55], [0.6, 0.02, 0.5]); // table top 0.75 m high, front edge 5 cm in front of the robot's centre
     run(world, robot, 0.3);
     expect(robot.hits(ALL)).toBe(false);

@@ -29,7 +29,9 @@ export const ROBOT = {
     speed: 240 * D,
   },
   /** Arm pose the operator aligns their hands to before starting. */
-  restArm: { pitch: 0.12, abd: 0.06, elbow: 1.5, roll: 0, wristPitch: 0, wristYaw: 0 },
+  /** Right-arm convention (the left arm is mirrored). roll = -90 deg: jaws close side to side,
+   *  like a hand holding a controller, with the wrist camera on the outer side. */
+  restArm: { pitch: 0.12, abd: 0.06, elbow: 1.5, roll: -Math.PI / 2, wristPitch: 0, wristYaw: 0 },
 
   gripper: {
     /** Each jaw travels this far from closed (total opening = 2x). */
