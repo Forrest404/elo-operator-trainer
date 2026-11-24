@@ -163,7 +163,34 @@ async function main() {
     ghosts[s] = g;
     anchor.add(g);
   }
-  // red markers when the operator reaches beyond what the arm can do
+  // orange ghost on a paused arm's hand: put your hand back here to pick the arm up again
+  const pauseMat = new THREE.MeshBasicMaterial({ color: '#ff8a3d', transparent: true, opacity: 0.45, depthWrite: false });
+  const pauseGhosts = {} as Record<Side, THREE.Object3D>;
+  for (const s of SIDES) {
+    const g = robot.j[`JNT_WristYaw_${s}`].clone(true);
+    g.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) {
+        (o as THREE.Mesh).material = pauseMat;
+        o.castShadow = false;
+        o.layers.set(0);
+      }
+    });
+    g.scale.setScalar(1.08);
+    g.visible = false;
+    pauseGhosts[s] = g;
+    anchor.add(g);
+  }
+  robot.onArmPaused = (side, why) => {
+    if (state !== 'run') return;
+    say(`${side === 'L' ? 'Left' : 'Right'} arm paused (${why}): put your hand back on the orange hand`);
+    xrInput.pulse(HAND[side], 0.8, 200);
+  };
+  robot.onArmResumed = (side) => {
+    if (state !== 'run') return;
+    say(`${side === 'L' ? 'Left' : 'Right'} arm following again`);
+    xrInput.pulse(HAND[side], 0.4, 60);
+  };
+  // markers at the operator's hand target: red = out of reach, blue = arm paused (where your hand is)
   const reachMarks = {} as Record<Side, THREE.Mesh>;
   for (const s of SIDES) {
     reachMarks[s] = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12), new THREE.MeshBasicMaterial({ color: '#ff3b30', transparent: true, opacity: 0.7 }));
@@ -480,8 +507,16 @@ async function main() {
         if (m?.color) m.color.set(alignedEach[s] ? '#43C463' : '#59d7ff');
       });
       const tp = robot.targets.wristPos[s];
-      reachMarks[s].visible = state === 'run' && !!tp && !robot.reached[s];
+      const paused = state === 'run' && !robot.engaged[s];
+      reachMarks[s].visible = state === 'run' && !!tp && (paused || !robot.reached[s]);
+      (reachMarks[s].material as THREE.MeshBasicMaterial).color.set(paused ? '#3aa0ff' : '#ff3b30');
       if (tp) reachMarks[s].position.copy(tp);
+      pauseGhosts[s].visible = paused;
+      if (paused) {
+        const w = robot.wristInCarriage(s);
+        pauseGhosts[s].position.copy(w.pos);
+        pauseGhosts[s].quaternion.copy(w.quat);
+      }
     }
     placeHud(xr);
     if (state === 'menu') drawMenu(menu, best(), xr);

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { RAPIER, ROBOT_GROUPS } from '../physics/Physics';
-import { ROBOT, PHYSICS } from '../config';
+import { ROBOT, PHYSICS, CLUTCH } from '../config';
 import { solveArm, sidedAngles, type ArmAngles, type Side } from './ArmIK';
 import type { RobotCommand } from '../app/Controls';
 import { mergeRigid } from '../render/merge';
+import { stepAxis, type Axis, type MotorLimits } from './MotorProfile';
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -98,6 +99,13 @@ export class Robot {
   private wheelSpin = 0;
   grip: Record<Side, number> = { L: 0, R: 0 };
   readonly reached: Record<Side, boolean> = { L: true, R: true };
+  /** Arm follows the operator's hand only while engaged; paused arms wait to be "picked back up". */
+  readonly engaged: Record<Side, boolean> = { L: true, R: true };
+  private blockedTime: Record<Side, number> = { L: 0, R: 0 };
+  onArmPaused: (side: Side, why: 'stuck' | 'too far') => void = () => {};
+  onArmResumed: (side: Side) => void = () => {};
+  /** Joint velocities (motor state). */
+  readonly vel = { shaft: 0, hip: 0, pan: 0, tilt: 0, arm: { L: zeroArm(), R: zeroArm() } as Record<Side, ArmAngles> };
   private spawn = { pos: new THREE.Vector3(), yaw: 0 };
   private world!: RAPIER.World;
   /** Collision probes: link shapes tested against the fixed kitchen before each motion. */
@@ -301,6 +309,11 @@ export class Robot {
     this.targets.wristPos = { L: null, R: null };
     this.targets.wristQuat = { L: null, R: null };
     this.grip = { L: 0, R: 0 };
+    this.engaged.L = this.engaged.R = true;
+    this.blockedTime = { L: 0, R: 0 };
+    Object.assign(this.vel, { shaft: 0, hip: 0, pan: 0, tilt: 0 });
+    this.vel.arm.L = zeroArm();
+    this.vel.arm.R = zeroArm();
     this.syncRootToBase(1);
     this.applyPose();
     this.root.updateMatrixWorld(true);
@@ -368,55 +381,106 @@ export class Robot {
     this.pose();
     const was = { body: this.hits(BODY), L: this.hits(ARM_L), R: this.hits(ARM_R) };
 
-    // --- shaft, hip, head (move the whole upper body, arms included)
-    const f0 = { shaft: s.shaft, hip: s.hip, pan: s.pan, tilt: s.tilt };
+    // --- shaft, hip, head (move the whole upper body, arms included). Motor-profiled.
+    const V = this.vel;
     T.shaft = clamp(T.shaft + cmd.shaft * R.shaft.speed * dt, R.shaft.min, R.shaft.max);
-    const f1 = {
-      shaft: approach(s.shaft, T.shaft, R.shaft.speed * dt),
-      hip: approach(s.hip, clamp(T.hip, R.hip.min, R.hip.max), R.hip.speed * dt),
-      pan: approach(s.pan, clamp(T.pan, R.head.panMin, R.head.panMax), R.head.speed * dt),
-      tilt: approach(s.tilt, clamp(T.tilt, R.head.tiltMin, R.head.tiltMax), R.head.speed * dt),
-    };
+    const f0 = { shaft: s.shaft, hip: s.hip, pan: s.pan, tilt: s.tilt };
+    const nShaft = motor(s.shaft, V.shaft, T.shaft, { vmax: R.shaft.speed, amax: R.shaft.accel }, dt);
+    const nHip = motor(s.hip, V.hip, clamp(T.hip, R.hip.min, R.hip.max), { vmax: R.hip.speed, amax: R.hip.accel }, dt);
+    const headLim = { vmax: R.head.speed, amax: R.head.accel };
+    const nPan = motor(s.pan, V.pan, clamp(T.pan, R.head.panMin, R.head.panMax), headLim, dt);
+    const nTilt = motor(s.tilt, V.tilt, clamp(T.tilt, R.head.tiltMin, R.head.tiltMax), headLim, dt);
     const bodyFree = this.tryMove((k) => {
-      s.shaft = lerp(f0.shaft, f1.shaft, k);
-      s.hip = lerp(f0.hip, f1.hip, k);
-      s.pan = lerp(f0.pan, f1.pan, k);
-      s.tilt = lerp(f0.tilt, f1.tilt, k);
+      s.shaft = lerp(f0.shaft, nShaft.pos, k);
+      s.hip = lerp(f0.hip, nHip.pos, k);
+      s.pan = lerp(f0.pan, nPan.pos, k);
+      s.tilt = lerp(f0.tilt, nTilt.pos, k);
     }, BODY, was.body);
-    if (!bodyFree) T.shaft = s.shaft; // don't wind up the shaft target against an obstacle
+    if (bodyFree) {
+      V.shaft = nShaft.vel;
+      V.hip = nHip.vel;
+      V.pan = nPan.vel;
+      V.tilt = nTilt.vel;
+    } else {
+      V.shaft = V.hip = V.pan = V.tilt = 0; // motors stall against the obstacle
+      T.shaft = s.shaft; // don't wind up the shaft target against an obstacle
+    }
     this.blocked.body = !bodyFree;
 
-    // --- arms: IK from carriage-frame wrist targets into the leaning torso frame
+    // --- arms: IK from carriage-frame wrist targets into the leaning torso frame. Motor-profiled.
     const hipQ = _q2.setFromAxisAngle(X, -s.hip);
     const hipQInv = _q3.copy(hipQ).invert();
+    const AM = R.arm.motor;
+    const LIMS: Record<keyof ArmAngles, MotorLimits> = {
+      pitch: AM.shoulder, abd: AM.shoulder, elbow: AM.elbow, roll: AM.wrist, wristPitch: AM.wrist, wristYaw: AM.wrist,
+    };
     for (const side of SIDES) {
       const p = T.wristPos[side];
       const q = T.wristQuat[side];
-      if (!p || !q) continue;
-      _v.copy(p).sub(this.geo.hipInCarriage).applyQuaternion(hipQInv).sub(this.geo.shoulder[side]);
-      _q4.copy(hipQInv).multiply(q);
-      const r = solveArm(_v, _q4, side, _angles, this.geo.L1, this.geo.L2);
       const a = s.arm[side];
+      const va = V.arm[side];
+      // "put it back": pause the arm when it's stuck or the operator's hand is too far from it
+      if (p && q) {
+        const { pos: wp, quat: wq } = this.wristInCarriage(side);
+        const err = wp.distanceTo(p);
+        const angErr = wq.angleTo(q);
+        const stuck = this.blockedTime[side] > CLUTCH.stuckTime && err > CLUTCH.blockedDist;
+        if (this.engaged[side] && (stuck || err > CLUTCH.maxDist)) {
+          this.engaged[side] = false;
+          this.onArmPaused(side, stuck ? 'stuck' : 'too far');
+        } else if (!this.engaged[side] && err < CLUTCH.resumeDist && angErr < CLUTCH.resumeAngle) {
+          this.engaged[side] = true;
+          this.onArmResumed(side);
+        }
+      }
+      let goal: ArmAngles;
+      let reached = true;
+      if (p && q && this.engaged[side]) {
+        _v.copy(p).sub(this.geo.hipInCarriage).applyQuaternion(hipQInv).sub(this.geo.shoulder[side]);
+        _q4.copy(hipQInv).multiply(q);
+        reached = solveArm(_v, _q4, side, _angles, this.geo.L1, this.geo.L2).reached;
+        goal = _angles;
+      } else {
+        // paused (or no target): brake every joint smoothly to a stop where it is
+        goal = _brake;
+        for (const k of ARM_KEYS) _brake[k] = a[k] + (Math.sign(va[k]) * va[k] * va[k]) / (2 * LIMS[k].amax);
+      }
+      // synchronised motion: every joint is slowed so they all arrive together (consistent hand path,
+      // no joint racing ahead and swinging the claw into a surface)
+      let tMax = 0;
+      for (const k of ARM_KEYS) tMax = Math.max(tMax, Math.abs(goal[k] - a[k]) / LIMS[k].vmax);
       const from = { ...a };
-      const step = R.arm.speed * dt;
-      const to: ArmAngles = {
-        pitch: approach(a.pitch, _angles.pitch, step),
-        abd: approach(a.abd, _angles.abd, step),
-        elbow: approach(a.elbow, _angles.elbow, step),
-        roll: approachAngle(a.roll, _angles.roll, step * 1.5),
-        wristPitch: approach(a.wristPitch, _angles.wristPitch, step * 1.5),
-        wristYaw: approach(a.wristYaw, _angles.wristYaw, step * 1.5),
-      };
-      const free = this.tryMove((k) => {
-        a.pitch = lerp(from.pitch, to.pitch, k);
-        a.abd = lerp(from.abd, to.abd, k);
-        a.elbow = lerp(from.elbow, to.elbow, k);
-        a.roll = from.roll + angDiff(from.roll, to.roll) * k;
-        a.wristPitch = lerp(from.wristPitch, to.wristPitch, k);
-        a.wristYaw = lerp(from.wristYaw, to.wristYaw, k);
-      }, side === 'L' ? ARM_L : ARM_R, was[side]);
+      const next = {} as ArmAngles;
+      const nextV = {} as ArmAngles;
+      for (const k of ARM_KEYS) {
+        const share = tMax > 1e-6 ? Math.abs(goal[k] - a[k]) / LIMS[k].vmax / tMax : 1;
+        const lim = { vmax: LIMS[k].vmax * Math.max(0.05, share), amax: LIMS[k].amax * Math.max(0.05, share) };
+        const r = motor(a[k], va[k], goal[k], lim, dt);
+        next[k] = r.pos;
+        nextV[k] = r.vel;
+      }
+      const group = side === 'L' ? ARM_L : ARM_R;
+      let free = this.tryMove((k) => {
+        for (const key of ARM_KEYS) a[key] = lerp(from[key], next[key], k);
+      }, group, was[side]);
+      if (free) Object.assign(va, nextV);
+      else {
+        // slide: keep whichever joints can still move without touching anything; stall the rest
+        for (const key of ARM_KEYS) {
+          const keep = a[key];
+          a[key] = next[key];
+          this.pose();
+          if (this.hits(group)) {
+            a[key] = keep;
+            va[key] = 0;
+          } else va[key] = nextV[key];
+        }
+        this.pose();
+        free = ARM_KEYS.every((key) => Math.abs(a[key] - next[key]) < 1e-9);
+      }
       this.blocked[side] = !free;
-      this.reached[side] = r.reached && free;
+      this.blockedTime[side] = free ? 0 : this.blockedTime[side] + dt;
+      this.reached[side] = reached && free;
     }
 
     // --- base drive (mecanum: forward/strafe/turn), acceleration limited
@@ -457,18 +521,26 @@ export class Robot {
       l.body.setNextKinematicRotation(_q);
     }
 
-    // --- grippers: trigger sets squeeze force; released = open with a light spring
+    // --- grippers: jaw motors run at servo speed; the trigger sets the squeeze force once they meet
+    // an object (velocity motor, force-limited), released = open at the same speed
     const G = R.gripper;
     for (const f of this.fingers) {
       const g = this.grip[f.side];
       if (g > 0.05) {
         f.joint.setMotorMaxForce(g * G.maxForce);
-        f.joint.configureMotorPosition(-0.04, 4000, 60);
+        f.joint.configureMotorVelocity(-G.speed, 2000);
       } else {
         f.joint.setMotorMaxForce(G.openForce);
-        f.joint.configureMotorPosition(G.travel, 4000, 60);
+        f.joint.configureMotorVelocity(G.speed, 2000);
       }
     }
+  }
+
+  /** The robot's wrist pose (JNT_WristYaw) in the carriage frame, from the current rig pose. */
+  wristInCarriage(side: Side) {
+    const inv = _m2.copy(this.j.JNT_Shaft.matrixWorld).invert();
+    _m3.multiplyMatrices(inv, this.j[`JNT_WristYaw_${side}`].matrixWorld).decompose(_wp, _wq, _ws);
+    return { pos: _wp, quat: _wq };
   }
 
   /** Update the visual rig (and therefore probe poses) from the base body and joint state. */
@@ -560,6 +632,23 @@ export class Robot {
   }
 }
 
+const ARM_KEYS = ['pitch', 'abd', 'elbow', 'roll', 'wristPitch', 'wristYaw'] as const;
+const zeroArm = (): ArmAngles => ({ pitch: 0, abd: 0, elbow: 0, roll: 0, wristPitch: 0, wristYaw: 0 });
+const _brake: ArmAngles = zeroArm();
+const _axis: Axis = { pos: 0, vel: 0 };
+/** One motor step for a joint (see MotorProfile). */
+function motor(pos: number, vel: number, target: number, lim: MotorLimits, dt: number) {
+  _axis.pos = pos;
+  _axis.vel = vel;
+  stepAxis(_axis, target, lim, dt);
+  return { pos: _axis.pos, vel: _axis.vel };
+}
+const _m2 = new THREE.Matrix4();
+const _m3 = new THREE.Matrix4();
+const _wp = new THREE.Vector3();
+const _wq = new THREE.Quaternion();
+const _ws = new THREE.Vector3();
+
 type ProbeGroup = 'column' | 'torso' | 'head' | Side;
 interface Probe {
   node: THREE.Object3D;
@@ -572,18 +661,12 @@ const BODY: ReadonlySet<ProbeGroup> = new Set<ProbeGroup>(['column', 'torso', 'h
 const ARM_L: ReadonlySet<ProbeGroup> = new Set<ProbeGroup>(['L']);
 const ARM_R: ReadonlySet<ProbeGroup> = new Set<ProbeGroup>(['R']);
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
-const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const _m = new THREE.Matrix4();
 const _one = new THREE.Vector3(1, 1, 1);
 const _pv = new THREE.Vector3();
 const _pq = new THREE.Quaternion();
 const _ps = new THREE.Vector3();
 
-function approachAngle(cur: number, target: number, maxStep: number) {
-  let d = target - cur;
-  d = Math.atan2(Math.sin(d), Math.cos(d));
-  return cur + clamp(d, -maxStep, maxStep);
-}
 
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();

@@ -37,6 +37,12 @@ export class XRInput {
     }
   }
 
+  /** Short vibration on one controller (if the hardware supports it). */
+  pulse(hand: 'left' | 'right', strength = 0.6, ms = 120) {
+    const act = (this.gamepads[hand] as any)?.hapticActuators?.[0];
+    act?.pulse?.(strength, ms);
+  }
+
   read(): InputState {
     const s = this.state;
     s.head.pos.copy(this.camera.position);

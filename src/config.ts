@@ -13,10 +13,11 @@ export const ROBOT = {
   /** Shoulder (abduction joint) position in the hip/torso frame, right arm. */
   shoulderInTorso: { x: 0.272, y: 0.235, z: 0 },
 
-  shaft: { min: 0, max: 0.3, rest: 0.12, speed: 0.12 },
-  hip: { min: 0, max: 40 * D, speed: 50 * D },
+  // Every joint behaves like a motor: top speed + acceleration (smooth start/stop, never snaps).
+  shaft: { min: 0, max: 0.3, rest: 0.12, speed: 0.08, accel: 0.25 },
+  hip: { min: 0, max: 40 * D, speed: 30 * D, accel: 90 * D },
   /** Neck pan and head tilt limits. The first-person view stops at these, like the real head. */
-  head: { panMin: -90 * D, panMax: 90 * D, tiltMin: -40 * D, tiltMax: 35 * D, speed: 360 * D },
+  head: { panMin: -90 * D, panMax: 90 * D, tiltMin: -40 * D, tiltMax: 35 * D, speed: 180 * D, accel: 720 * D },
 
   /** Arm joint limits (right arm; left arm is mirrored). */
   arm: {
@@ -24,10 +25,14 @@ export const ROBOT = {
     abd: { min: -20 * D, max: 100 * D },
     elbow: { min: 0, max: 135 * D },
     roll: { min: -170 * D, max: 170 * D },
-    wristPitch: { min: -95 * D, max: 95 * D },
+    wristPitch: { min: -85 * D, max: 85 * D },
     wristYaw: { min: -60 * D, max: 60 * D },
-    /** Joint speed limit (rad/s) applied to every arm joint, like real servos. */
-    speed: 240 * D,
+    /** Servo-like motor limits (rad/s, rad/s^2): shoulder joints, elbow, and the three wrist joints. */
+    motor: {
+      shoulder: { vmax: 75 * D, amax: 300 * D },
+      elbow: { vmax: 90 * D, amax: 360 * D },
+      wrist: { vmax: 120 * D, amax: 480 * D },
+    },
   },
   /** Arm pose the operator aligns their hands to before starting. */
   /** Right-arm convention (the left arm is mirrored). roll = -90 deg: jaws close side to side,
@@ -39,6 +44,8 @@ export const ROBOT = {
     travel: 0.045,
     maxForce: 30,
     openForce: 15,
+    /** Jaw motor speed (m/s per jaw): full close takes ~0.6 s, like the real servo gripper. */
+    speed: 0.09,
     fingerMass: 0.06,
     padFriction: 1.0,
   },
@@ -64,6 +71,23 @@ export const PHYSICS = {
   dishBreakSpeed: 3.2,
   /** Robot hitting furniture faster than this counts as a collision penalty. */
   bumpSpeed: 0.35,
+};
+
+/**
+ * "Put it back": if an arm is stuck on something, or the operator's hand gets too far from it,
+ * the arm stops and waits. It never races to catch up. It resumes when the operator puts their
+ * hand back on the robot's hand.
+ */
+export const CLUTCH = {
+  /** Pause when the arm is blocked and the hand target is this far (m) from the robot's hand. */
+  blockedDist: 0.1,
+  /** ...for at least this long (s), so brushing a surface for a moment doesn't pause it. */
+  stuckTime: 0.3,
+  /** Pause whenever the hand target is this far (m) from the robot's hand. */
+  maxDist: 0.5,
+  /** Resume when the hand is back within this distance (m) and angle (rad) of the robot's hand. */
+  resumeDist: 0.06,
+  resumeAngle: 35 * D,
 };
 
 export const OPERATOR = {

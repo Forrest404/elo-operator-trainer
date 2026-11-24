@@ -168,7 +168,7 @@ describe('robot physics (real robot.glb)', () => {
     robot.targets.wristPos.R = new THREE.Vector3(0.27, 0.55, -0.5).applyMatrix4(C); // 20 cm below the surface
     robot.targets.wristQuat.R = robot.geo.wristRestQuat.R.clone();
     run(world, robot, 2.0);
-    expect(robot.blocked.R).toBe(true);
+    expect(robot.engaged.R).toBe(false); // stuck on the table with the hand 20 cm below it: the arm paused
     expect(robot.hits(new Set(['R']))).toBe(false); // never inside the table
     const wrist = robot.j.JNT_WristYaw_R.getWorldPosition(new THREE.Vector3());
     expect(wrist.y).toBeGreaterThan(0.75);
@@ -222,6 +222,80 @@ describe('robot physics (real robot.glb)', () => {
     expect(robot.state.hip).toBeGreaterThan(0.05);
     expect(robot.state.hip).toBeLessThan(0.55);
     expect(robot.hits(ALL)).toBe(false);
+  });
+
+  it('arm joints never move faster than their motors allow, even when the target jumps', () => {
+    const { world, robot } = setup();
+    robot.state.arm.R = sidedAngles(ROBOT.restArm, 'R');
+    run(world, robot, 0.2);
+    robot.root.updateMatrixWorld(true);
+    const C = robot.carriageMatrix().invert();
+    // operator's hand teleports 60 cm up and out (e.g. tracking glitch / fast swing)
+    robot.targets.wristPos.R = new THREE.Vector3(0.6, 1.4, -0.2).applyMatrix4(C);
+    robot.targets.wristQuat.R = new THREE.Quaternion().setFromEuler(new THREE.Euler(1.2, 0.8, -0.5));
+    const M = ROBOT.arm.motor;
+    const lim = { pitch: M.shoulder, abd: M.shoulder, elbow: M.elbow, roll: M.wrist, wristPitch: M.wrist, wristYaw: M.wrist };
+    let prev = { ...robot.state.arm.R };
+    let prevV: Record<string, number> = { pitch: 0, abd: 0, elbow: 0, roll: 0, wristPitch: 0, wristYaw: 0 };
+    let wristPrev = robot.j.JNT_WristYaw_R.getWorldPosition(new THREE.Vector3());
+    let maxWristSpeed = 0;
+    for (let i = 0; i < 240; i++) {
+      run(world, robot, 1 / 120);
+      const a = robot.state.arm.R;
+      for (const k of Object.keys(lim) as (keyof typeof lim)[]) {
+        const v = (a[k] - prev[k]) * 120;
+        expect(Math.abs(v), `${k} speed`).toBeLessThanOrEqual(lim[k].vmax + 1e-6);
+        expect(Math.abs(v - prevV[k]) * 120, `${k} accel`).toBeLessThanOrEqual(lim[k].amax * 1.01 + 1e-6);
+        prevV[k] = v;
+      }
+      prev = { ...a };
+      const w = robot.j.JNT_WristYaw_R.getWorldPosition(new THREE.Vector3());
+      maxWristSpeed = Math.max(maxWristSpeed, w.distanceTo(wristPrev) * 120);
+      wristPrev = w;
+    }
+    expect(maxWristSpeed).toBeLessThan(1.2); // the hand never flicks (m/s)
+  });
+
+  it('a paused arm waits, then resumes when the operator puts their hand back on it', () => {
+    const { world, robot } = setup();
+    robot.state.arm.R = sidedAngles(ROBOT.restArm, 'R');
+    robot.state.arm.L = sidedAngles(ROBOT.restArm, 'L');
+    fixedBox(world, [0, 0.73, -0.55], [0.6, 0.02, 0.5]);
+    run(world, robot, 0.3);
+    robot.root.updateMatrixWorld(true);
+    const C = robot.carriageMatrix().invert();
+    robot.targets.wristQuat.R = robot.geo.wristRestQuat.R.clone();
+    robot.targets.wristPos.R = new THREE.Vector3(0.27, 0.5, -0.5).applyMatrix4(C); // deep under the table
+    run(world, robot, 2.0);
+    expect(robot.engaged.R).toBe(false);
+    const held = robot.j.JNT_WristYaw_R.getWorldPosition(new THREE.Vector3());
+    // operator waves their hand around somewhere else: the arm stays put
+    robot.targets.wristPos.R = new THREE.Vector3(0.5, 1.3, 0.2).applyMatrix4(C);
+    run(world, robot, 1.0);
+    expect(robot.j.JNT_WristYaw_R.getWorldPosition(new THREE.Vector3()).distanceTo(held)).toBeLessThan(0.005);
+    // operator puts their hand back on the robot's hand: it follows again
+    const w0 = robot.wristInCarriage('R');
+    const w = { pos: w0.pos.clone(), quat: w0.quat.clone() }; // (returned vectors are reused)
+    robot.targets.wristPos.R = w.pos.clone();
+    robot.targets.wristQuat.R = w.quat.clone();
+    run(world, robot, 0.1);
+    expect(robot.engaged.R).toBe(true);
+    robot.targets.wristPos.R = w.pos.clone().add(new THREE.Vector3(0, 0.15, 0));
+    run(world, robot, 1.5);
+    expect(robot.wristInCarriage('R').pos.y).toBeGreaterThan(w.pos.y + 0.12);
+  });
+
+  it('the gripper closes at servo speed instead of snapping shut', () => {
+    const { world, robot } = setup();
+    run(world, robot, 1.0); // fully open
+    let t = 0;
+    const cmd = { ...zeroCommand(), gripR: 1 };
+    while (robot.state.jaw.R > -0.005 && t < 3) {
+      run(world, robot, 1 / 120, cmd);
+      t += 1 / 120;
+    }
+    expect(t).toBeGreaterThan(0.45);
+    expect(t).toBeLessThan(1.0);
   });
 });
 
