@@ -63,8 +63,8 @@ export class DesktopInput {
     const s = this.state;
     const k = (c: string) => (this.down.has(c) ? 1 : 0);
     const shift = k('ShiftLeft') || k('ShiftRight');
-    // V = lean forward ~30 degrees at the hips: the head moves forward and down
-    this.leanAmt += ((k('KeyV') ? 0.52 : 0) - this.leanAmt) * Math.min(1, dt * 4);
+    // V = bend fully forward (~46 degrees at the hips): the head moves forward and down
+    this.leanAmt += ((k('KeyV') ? 0.8 : 0) - this.leanAmt) * Math.min(1, dt * 4);
     s.head.quat.setFromEuler(new THREE.Euler(this.pitch - this.leanAmt * 0.5, this.yaw, 0, 'YXZ'));
     s.head.pos.set(0, 0.88 + 0.72 * Math.cos(this.leanAmt), -0.72 * Math.sin(this.leanAmt));
 

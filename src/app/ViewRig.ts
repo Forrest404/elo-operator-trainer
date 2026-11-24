@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { headAngles } from './Calibration';
 
 export interface HeadLimits {
   panMin: number;
@@ -26,10 +27,15 @@ export function firstPersonCorrection(
   stop: { pan?: number; tilt?: number } = {},
   out = new THREE.Matrix4(),
 ) {
-  const e = _e.setFromQuaternion(headQ, 'YXZ');
-  const pan = stop.pan ?? THREE.MathUtils.clamp(e.y, lim.panMin, lim.panMax);
-  const tilt = stop.tilt ?? THREE.MathUtils.clamp(e.x, lim.tiltMin, lim.tiltMax);
-  const shown = _q1.setFromEuler(_e2.set(tilt, pan, e.z, 'YXZ'));
+  const a = headAngles(headQ);
+  const pan = stop.pan ?? THREE.MathUtils.clamp(a.pan, lim.panMin, lim.panMax);
+  const tilt = stop.tilt ?? THREE.MathUtils.clamp(a.tilt, lim.tiltMin, lim.tiltMax);
+  // shown = Ry(pan') * Rx(tilt' - tilt) * Ry(-pan) * headQ: only the clamped part changes
+  const shown = _q1
+    .setFromAxisAngle(_Y, pan)
+    .multiply(_q4.setFromAxisAngle(_X, tilt - a.tilt))
+    .multiply(_q5.setFromAxisAngle(_Y, -a.pan))
+    .multiply(headQ);
   const delta = _q2.copy(shown).multiply(_q3.copy(headQ).invert());
   out.makeTranslation(eye.x, eye.y, eye.z)
     .multiply(_m.makeRotationFromQuaternion(delta))
@@ -50,8 +56,10 @@ export const ease = (t: number) => {
   return x * x * (3 - 2 * x);
 };
 
-const _e = new THREE.Euler();
-const _e2 = new THREE.Euler();
+const _X = new THREE.Vector3(1, 0, 0);
+const _Y = new THREE.Vector3(0, 1, 0);
+const _q4 = new THREE.Quaternion();
+const _q5 = new THREE.Quaternion();
 const _q1 = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _q3 = new THREE.Quaternion();

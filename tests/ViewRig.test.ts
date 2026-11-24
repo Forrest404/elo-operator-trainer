@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { firstPersonCorrection, blendRigid, ease } from '../src/app/ViewRig';
+import { headAngles } from '../src/app/Calibration';
 
 const D = Math.PI / 180;
 const LIM = { panMin: -90 * D, panMax: 90 * D, tiltMin: -40 * D, tiltMax: 35 * D };
@@ -48,5 +49,19 @@ describe('first-person view', () => {
     expect(p.y).toBeCloseTo(0.5);
     expect(ease(0)).toBe(0);
     expect(ease(1)).toBe(1);
+  });
+
+  it('looking straight down or past it (bent over) never flips the neck', () => {
+    for (const pitchDeg of [-80, -89.9, -90, -95, -110]) {
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitchDeg * D);
+      const a = headAngles(q);
+      expect(Math.abs(a.pan)).toBeLessThan(1e-6);
+      expect(a.tilt).toBeCloseTo(pitchDeg * D, 6);
+    }
+    // turned 30 deg and looking 100 deg down: pan stays 30
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 30 * D)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -100 * D));
+    expect(headAngles(q).pan).toBeCloseTo(30 * D, 6);
+    expect(headAngles(q).tilt).toBeCloseTo(-100 * D, 6);
   });
 });

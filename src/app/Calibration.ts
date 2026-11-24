@@ -24,10 +24,27 @@ export function headYaw(q: THREE.Quaternion) {
   return Math.atan2(-fwd.x, -fwd.z);
 }
 
-/** Head pan/tilt (YXZ order) of a pose already expressed in the carriage frame. */
+/**
+ * Neck pan and head tilt of an orientation in the carriage frame, via swing-twist decomposition:
+ * q = Ry(pan) * Rx(tilt) * Rz(roll). Unlike Euler angles this stays continuous when looking
+ * straight down (or past it, e.g. bent over and looking back), so the neck never "flips" 90-180 deg.
+ */
+export function headAngles(q: THREE.Quaternion) {
+  const tw = Math.hypot(q.y, q.w) || 1;
+  const pan = 2 * Math.atan2(q.y / tw, q.w / tw);
+  // swing = Ry(-pan) * q
+  const sw = _qa.set(0, -q.y / tw, 0, q.w / tw).multiply(q);
+  if (sw.w < 0) sw.set(-sw.x, -sw.y, -sw.z, -sw.w);
+  const tilt = 2 * Math.atan2(sw.x, sw.w);
+  const roll = 2 * Math.atan2(sw.z, sw.w);
+  return { pan: Math.atan2(Math.sin(pan), Math.cos(pan)), tilt, roll };
+}
+const _qa = new THREE.Quaternion();
+
+/** Head pan/tilt of a pose already expressed in the carriage frame. */
 export function panTilt(qCarriage: THREE.Quaternion) {
-  const e = new THREE.Euler().setFromQuaternion(qCarriage, 'YXZ');
-  return { pan: e.y, tilt: e.x };
+  const a = headAngles(qCarriage);
+  return { pan: a.pan, tilt: a.tilt };
 }
 
 /**

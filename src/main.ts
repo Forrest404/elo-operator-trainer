@@ -380,7 +380,9 @@ async function main() {
     const headQC = Oq.clone().multiply(input.head.quat);
     const pt = panTilt(headQC);
     robot.targets.pan = pt.pan;
-    robot.targets.tilt = pt.tilt;
+    // the head sits on the leaning torso: its tilt joint = where you look minus the torso's lean,
+    // so bending forward and looking down adds up (that's how you see the base plate)
+    robot.targets.tilt = pt.tilt + robot.state.hip;
     if (state === 'run') {
       robot.targets.hip = robotLean(humanLean(headC, eye, OPERATOR.hipToEye), OPERATOR.leanDeadzone, ROBOT.hip.max);
       for (const s of SIDES) {
@@ -437,11 +439,12 @@ async function main() {
     const eyeNow = robot.j.EYE_Cam.getWorldPosition(tmpA).applyMatrix4(tmpM.copy(C).invert());
     const H = ROBOT.head;
     const headBlocked = robot.blocked.body;
+    const hip = robot.state.hip; // view limits are the head limits on top of the torso's lean
     const stop = headBlocked
       ? { pan: Math.abs(robot.targets.pan - robot.state.pan) > 0.03 ? robot.state.pan : undefined,
-          tilt: Math.abs(robot.targets.tilt - robot.state.tilt) > 0.03 ? robot.state.tilt : undefined }
+          tilt: Math.abs(robot.targets.tilt - robot.state.tilt) > 0.03 ? robot.state.tilt - hip : undefined }
       : {};
-    firstPersonCorrection(headC, headQC, eyeNow, { panMin: H.panMin, panMax: H.panMax, tiltMin: H.tiltMin, tiltMax: H.tiltMax }, stop, tmpM);
+    firstPersonCorrection(headC, headQC, eyeNow, { panMin: H.panMin, panMax: H.panMax, tiltMin: H.tiltMin - hip, tiltMax: H.tiltMax - hip }, stop, tmpM);
     fpRig.multiplyMatrices(C, tmpM).multiply(calib.O);
     // fly between them
     camBlend = THREE.MathUtils.clamp(camBlend + Math.sign(camTarget - camBlend) * (dt / CAM_FLY_S), 0, 1);
