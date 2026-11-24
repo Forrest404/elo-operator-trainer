@@ -29,8 +29,19 @@ if 'PREVIEW_Key' not in bpy.data.objects:
         lo.rotation_euler = rot
         scene.collection.objects.link(lo)
 
+import os
+if os.environ.get('INTERIOR'):
+    scene.render.resolution_x, scene.render.resolution_y = 1400, 900
+    for i, (x, y) in enumerate([(-1.5, -1.0), (1.5, -1.0), (-1.5, 1.4), (1.5, 1.4), (0, 0.25)]):
+        ld = bpy.data.lights.new(f'PREVIEW_Area{i}', 'AREA')
+        ld.energy = 260
+        ld.size = 0.6
+        lo = bpy.data.objects.new(f'PREVIEW_Area{i}', ld)
+        lo.location = (x, y, 2.5)
+        scene.collection.objects.link(lo)
+    bg.inputs['Strength'].default_value = 0.4
 cam_d = bpy.data.cameras.new('PREVIEW_Cam')
-cam_d.lens = 50
+cam_d.lens = float(os.environ.get('LENS', 50))
 cam = bpy.data.objects.new('PREVIEW_Cam', cam_d)
 scene.collection.objects.link(cam)
 scene.camera = cam

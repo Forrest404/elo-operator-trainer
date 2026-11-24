@@ -1,0 +1,81 @@
+/**
+ * Every tunable number for the ELO robot sim lives here.
+ * Units: metres, kilograms, seconds, radians, newtons.
+ * Geometry (joint positions, link lengths) is read from robot.glb at load time;
+ * the defaults below match blender/build_robot.py and are used by tests.
+ */
+const D = Math.PI / 180;
+
+export const ROBOT = {
+  /** Link lengths (also measured from the model at runtime). */
+  upperArm: 0.26,
+  forearm: 0.23,
+  /** Shoulder (abduction joint) position in the hip/torso frame, right arm. */
+  shoulderInTorso: { x: 0.272, y: 0.235, z: 0 },
+
+  shaft: { min: 0, max: 0.3, rest: 0.12, speed: 0.12 },
+  hip: { min: 0, max: 40 * D, speed: 50 * D },
+  head: { panMin: -100 * D, panMax: 100 * D, tiltMin: -45 * D, tiltMax: 30 * D, speed: 240 * D },
+
+  /** Arm joint limits (right arm; left arm is mirrored). */
+  arm: {
+    pitch: { min: -60 * D, max: 180 * D },
+    abd: { min: -20 * D, max: 100 * D },
+    elbow: { min: 0, max: 135 * D },
+    roll: { min: -170 * D, max: 170 * D },
+    wristPitch: { min: -95 * D, max: 95 * D },
+    wristYaw: { min: -60 * D, max: 60 * D },
+    /** Joint speed limit (rad/s) applied to every arm joint, like real servos. */
+    speed: 240 * D,
+  },
+  /** Arm pose the operator aligns their hands to before starting. */
+  restArm: { pitch: 0.12, abd: 0.06, elbow: 1.5, roll: 0, wristPitch: 0, wristYaw: 0 },
+
+  gripper: {
+    /** Each jaw travels this far from closed (total opening = 2x). */
+    travel: 0.045,
+    maxForce: 30,
+    openForce: 15,
+    fingerMass: 0.06,
+    padFriction: 1.0,
+  },
+
+  base: {
+    mass: 38,
+    radius: 0.278,
+    height: 0.17,
+    maxSpeed: 0.7,
+    maxAccel: 1.2,
+    maxTurnRate: 75 * D,
+    maxTurnAccel: 200 * D,
+    stickDeadzone: 0.15,
+  },
+};
+
+export const PHYSICS = {
+  hz: 120,
+  maxSubsteps: 4,
+  gravity: -9.81,
+  solverIterations: 8,
+  /** A dish breaks if it hits something faster than this (m/s). ~0.5 m drop. */
+  dishBreakSpeed: 3.2,
+  /** Robot hitting furniture faster than this counts as a collision penalty. */
+  bumpSpeed: 0.35,
+};
+
+export const OPERATOR = {
+  /** How close (m) each controller must be to its ghost hand before A starts the sim. */
+  alignTolerance: 0.1,
+  /** Robot eye height above hip pivot, used to turn head lean into hip lean. */
+  leanRadius: 0.46,
+  /** Chase camera offset behind/above the robot (carriage frame). */
+  chaseOffset: { x: 0, y: 0.55, z: 1.7 },
+};
+
+export const TASK = {
+  dropPenalty: 5,
+  breakPenalty: 10,
+  bumpPenalty: 2,
+  /** Items must be (nearly) at rest inside a zone to count. */
+  restSpeed: 0.15,
+};
