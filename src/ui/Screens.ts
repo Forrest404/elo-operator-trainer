@@ -20,23 +20,26 @@ export function drawMenu(p: Panel, best: number | null, xr: boolean) {
   p.end();
 }
 
-export function drawAlign(p: Panel, aligned: { L: boolean; R: boolean }, xr: boolean) {
+export function drawAlign(p: Panel, st: Record<'L' | 'R', { pos: boolean; rot: boolean; dist: number; angle: number }>, xr: boolean) {
   p.begin();
-  p.text('Align your hands', 60, 100, 60, '#fff', 700);
-  p.text(xr ? 'Hold the controllers inside the glowing hands' : 'Your virtual hands are aligned automatically', 62, 160, 34, MUTED);
-  p.text('so your arms match the robot’s arms.', 62, 204, 34, MUTED);
-  const dot = (label: string, ok: boolean, x: number) => {
+  p.text('Line up your hands', 60, 96, 58, '#fff', 700);
+  p.text(xr ? 'Put each controller inside the robot hand and turn it so its' : 'Your virtual hands are lined up automatically.', 62, 150, 32, MUTED);
+  if (xr) p.text('red / green / blue arrows match the robot hand’s arrows.', 62, 190, 32, MUTED);
+  const row = (label: string, s: { pos: boolean; rot: boolean; dist: number; angle: number }, y: number) => {
+    const ok = s.pos && s.rot;
     p.ctx.fillStyle = ok ? GREEN : 'rgba(255,255,255,0.25)';
     p.ctx.beginPath();
-    p.ctx.arc(x, 290, 18, 0, Math.PI * 2);
+    p.ctx.arc(80, y - 12, 18, 0, Math.PI * 2);
     p.ctx.fill();
-    p.text(label, x + 34, 302, 36, ok ? '#fff' : MUTED, 600);
+    p.text(label, 114, y, 36, ok ? '#fff' : MUTED, 600);
+    p.text(s.pos ? 'position ✓' : `move ${Math.round(s.dist * 100)} cm`, 380, y, 32, s.pos ? GREEN : '#ffd2bf', 600);
+    p.text(s.rot ? 'rotation ✓' : `turn ${Math.round((s.angle * 180) / Math.PI)}°`, 640, y, 32, s.rot ? GREEN : '#ffd2bf', 600);
   };
-  dot('Left hand', aligned.L, 80);
-  dot('Right hand', aligned.R, 420);
-  const ready = aligned.L && aligned.R;
-  p.text(ready ? (xr ? 'Press A to begin' : 'Press Enter to begin') : 'Waiting for both hands…', 62, 400, 48, ready ? GREEN : '#fff', 700);
-  p.text(xr ? 'X returns to the menu' : 'Esc returns to the menu', 62, 460, 30, MUTED);
+  row('Left hand', st.L, 268);
+  row('Right hand', st.R, 328);
+  const ready = st.L.pos && st.L.rot && st.R.pos && st.R.rot;
+  p.text(ready ? (xr ? 'Press A to begin' : 'Press Enter to begin') : 'Line up both hands…', 62, 420, 48, ready ? GREEN : '#fff', 700);
+  p.text(xr ? 'X returns to the menu' : 'Esc returns to the menu', 62, 478, 30, MUTED);
   p.end();
 }
 

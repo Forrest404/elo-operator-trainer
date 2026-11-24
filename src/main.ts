@@ -19,6 +19,7 @@ import { Panel } from './ui/Panel';
 import { drawMenu, drawAlign, drawHud, drawResults } from './ui/Screens';
 import { ROBOT, OPERATOR } from './config';
 import { mergeStatic, mergeRigid } from './render/merge';
+import { makeAxes, makeHandMarker } from './ui/Gizmo';
 
 const SIDES: Side[] = ['L', 'R'];
 /** Quest (standalone, mobile GPU): smaller shadow map, fewer lights, 90 Hz target. */
@@ -160,9 +161,21 @@ async function main() {
     });
     g.position.copy(robot.geo.wristRest[s]);
     g.quaternion.copy(robot.geo.wristRestQuat[s]);
+    // the robot hand's X/Y/Z axes, in the same convention as a controller (blue runs back along the claw)
+    const axes = makeAxes(0.14, 0.007, 0.6);
+    axes.quaternion.copy(robot.geo.handFrame[s]);
+    g.add(axes);
     ghosts[s] = g;
     anchor.add(g);
   }
+  // the operator's own hands (controller poses) with their X/Y/Z axes, shown while aligning
+  const handMarkers = {} as Record<Side, THREE.Object3D>;
+  for (const s of SIDES) {
+    handMarkers[s] = makeHandMarker();
+    handMarkers[s].visible = false;
+    rig.add(handMarkers[s]);
+  }
+  const wasAligned = { L: false, R: false };
   // orange ghost on a paused arm's hand: put your hand back here to pick the arm up again
   const pauseMat = new THREE.MeshBasicMaterial({ color: '#ff8a3d', transparent: true, opacity: 0.45, depthWrite: false });
   const pauseGhosts = {} as Record<Side, THREE.Object3D>;
@@ -303,6 +316,7 @@ async function main() {
   const raycaster = new THREE.Raycaster();
   const tmpV = new THREE.Vector3();
   const tmpQ = new THREE.Quaternion();
+  const tmpQ2 = new THREE.Quaternion();
   const tmpA = new THREE.Vector3();
   const tmpM = new THREE.Matrix4();
   const chaseRig = new THREE.Matrix4();
@@ -348,14 +362,25 @@ async function main() {
       const l = robot.geo.wristRest.L.clone().applyMatrix4(calib.Oinv);
       const r = robot.geo.wristRest.R.clone().applyMatrix4(calib.Oinv);
       const qi = Oq.clone().invert();
-      desktop.placeHands(l, qi.clone().multiply(robot.geo.wristRestQuat.L), r, qi.clone().multiply(robot.geo.wristRestQuat.R));
+      desktop.placeHands(l, qi.clone().multiply(robot.geo.restHandAxes.L), r, qi.clone().multiply(robot.geo.restHandAxes.R));
       for (const s of SIDES) toCarriage(input[HAND[s]].pos, ctrlC[s]);
     }
-    const alignedEach = {
-      L: ctrlC.L.distanceTo(robot.geo.wristRest.L) < OPERATOR.alignTolerance,
-      R: ctrlC.R.distanceTo(robot.geo.wristRest.R) < OPERATOR.alignTolerance,
-    };
-    const aligned = handsAligned(ctrlC.L, ctrlC.R, robot.geo.wristRest.L, robot.geo.wristRest.R, OPERATOR.alignTolerance);
+    // each hand must match the robot hand's position AND its X/Y/Z axes
+    const alignStatus = {} as Record<Side, { pos: boolean; rot: boolean; dist: number; angle: number }>;
+    for (const s of SIDES) {
+      const dist = ctrlC[s].distanceTo(robot.geo.wristRest[s]);
+      const angle = tmpQ2.copy(Oq).multiply(input[HAND[s]].quat).angleTo(robot.geo.restHandAxes[s]);
+      alignStatus[s] = { pos: dist < OPERATOR.alignTolerance, rot: angle < OPERATOR.alignAngle, dist, angle };
+    }
+    const alignedEach = { L: alignStatus.L.pos && alignStatus.L.rot, R: alignStatus.R.pos && alignStatus.R.rot };
+    const aligned = alignedEach.L && alignedEach.R && handsAligned(ctrlC.L, ctrlC.R, robot.geo.wristRest.L, robot.geo.wristRest.R, OPERATOR.alignTolerance);
+    for (const s of SIDES) {
+      if (state === 'align' && xr && alignedEach[s] && !wasAligned[s]) xrInput.pulse(HAND[s], 0.5, 80); // "locked in"
+      wasAligned[s] = alignedEach[s];
+      handMarkers[s].visible = state === 'align';
+      handMarkers[s].position.copy(input[HAND[s]].pos);
+      handMarkers[s].quaternion.copy(input[HAND[s]].quat);
+    }
 
     // --- menu pointer
     let startClicked = false;
@@ -529,7 +554,7 @@ async function main() {
     }
     placeHud(xr);
     if (state === 'menu') drawMenu(menu, best(), xr);
-    else if (state === 'align') drawAlign(align, alignedEach, xr);
+    else if (state === 'align') drawAlign(align, alignStatus, xr);
     if (state === 'run') {
       const count = (kind: string) => props.filter((p) => p.kind === kind).length;
       const done = (kind: string) => props.filter((p) => p.kind === kind && task.status.get(p.name) === 'done').length;

@@ -5,6 +5,7 @@ import { solveArm, sidedAngles, shoulderRotation, type ArmAngles, type Side } fr
 import type { RobotCommand } from '../app/Controls';
 import { mergeRigid } from '../render/merge';
 import { stepAxis, type Axis, type MotorLimits } from './MotorProfile';
+import { handToControllerFrame } from './HandFrame';
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -90,6 +91,10 @@ export class Robot {
     eyeRest: new THREE.Vector3(),
     wristRest: { L: new THREE.Vector3(), R: new THREE.Vector3() } as Record<Side, THREE.Vector3>,
     wristRestQuat: { L: new THREE.Quaternion(), R: new THREE.Quaternion() } as Record<Side, THREE.Quaternion>,
+    /** Robot wrist frame -> controller-style frame (-Z along the claw, +Y up): wristQuat * handFrame. */
+    handFrame: { L: new THREE.Quaternion(), R: new THREE.Quaternion() } as Record<Side, THREE.Quaternion>,
+    /** The rest hand's X/Y/Z axes (controller convention) in the carriage frame: what operators line up with. */
+    restHandAxes: { L: new THREE.Quaternion(), R: new THREE.Quaternion() } as Record<Side, THREE.Quaternion>,
   };
 
   base!: RAPIER.RigidBody;
@@ -163,6 +168,8 @@ export class Robot {
     for (const s of SIDES) {
       this.geo.wristRest[s] = toLocal(`JNT_WristYaw_${s}`, this.j.JNT_Shaft);
       this.geo.wristRestQuat[s] = shaftInv.clone().multiply(this.j[`JNT_WristYaw_${s}`].getWorldQuaternion(new THREE.Quaternion()));
+      this.geo.handFrame[s] = handToControllerFrame(this.geo.wristRestQuat[s]);
+      this.geo.restHandAxes[s] = this.geo.wristRestQuat[s].clone().multiply(this.geo.handFrame[s]);
     }
     Object.assign(this.state, saved);
     this.applyPose();

@@ -116,8 +116,10 @@ export const CART = {
 };
 
 export const OPERATOR = {
-  /** How close (m) each controller must be to its ghost hand before A starts the sim. */
-  alignTolerance: 0.1,
+  /** How close (m) each controller must be to its ghost hand before A starts the sim... */
+  alignTolerance: 0.08,
+  /** ...and how closely (rad) its X/Y/Z axes must line up with the robot hand's axes. */
+  alignAngle: (25 * Math.PI) / 180,
   /** Operator's eye height above their hips (typical adult), the pivot for measuring their lean. */
   hipToEye: 0.72,
   /** Lean smaller than this (rad, ~3 deg) is treated as normal head sway. */

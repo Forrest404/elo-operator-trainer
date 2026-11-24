@@ -108,7 +108,7 @@ export class DesktopInput {
         .copy(_q2.setFromAxisAngle(_y, h === 'right' ? yaw : -yaw))
         .multiply(this.baseQuat[h])
         .multiply(_q.setFromAxisAngle(_x, this.tilt[h]))
-        .multiply(_q.setFromAxisAngle(_y, this.roll[h]));
+        .multiply(_q.setFromAxisAngle(_z, this.roll[h])); // roll about the pointing axis (controller convention)
     }
     this.tapped.clear();
     return s;
@@ -118,3 +118,4 @@ const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _x = new THREE.Vector3(1, 0, 0);
 const _y = new THREE.Vector3(0, 1, 0);
+const _z = new THREE.Vector3(0, 0, 1);
