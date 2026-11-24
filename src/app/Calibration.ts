@@ -10,8 +10,8 @@ import * as THREE from 'three';
  * direction (yaw only) into the robot's forward (-Z). The rig itself is then placed at
  * carriageWorld * O^-1, so the headset camera sees through the robot's eyes.
  */
-export function computeOffset(headPos: THREE.Vector3, headQuat: THREE.Quaternion, eye: THREE.Vector3, out = new THREE.Matrix4()) {
-  const yaw = headYaw(headQuat);
+export function computeOffset(headPos: THREE.Vector3, headQuat: THREE.Quaternion, eye: THREE.Vector3, out = new THREE.Matrix4(), yawOverride?: number) {
+  const yaw = yawOverride ?? headYaw(headQuat);
   const t1 = new THREE.Matrix4().makeTranslation(eye.x, eye.y, eye.z);
   const r = new THREE.Matrix4().makeRotationY(-yaw);
   const t2 = new THREE.Matrix4().makeTranslation(-headPos.x, -headPos.y, -headPos.z);
@@ -42,12 +42,22 @@ export class Calibration {
   readonly O = new THREE.Matrix4();
   readonly Oinv = new THREE.Matrix4();
   locked = false;
+  /** Operator heading that maps to robot forward; set once when entering a screen so looking around still works. */
+  yaw = 0;
 
-  /** Re-centre every frame while aligning; freeze when the operator presses A. */
+  setYaw(headQuat: THREE.Quaternion) {
+    this.yaw = headYaw(headQuat);
+  }
+
+  /** Keep the operator's head on the robot eye while aligning; freeze when the operator presses A. */
   update(headPos: THREE.Vector3, headQuat: THREE.Quaternion, eye: THREE.Vector3) {
     if (this.locked) return;
-    computeOffset(headPos, headQuat, eye, this.O);
+    computeOffset(headPos, headQuat, eye, this.O, this.yaw);
     this.Oinv.copy(this.O).invert();
+  }
+
+  get rotation() {
+    return new THREE.Quaternion().setFromRotationMatrix(this.O);
   }
 
   lock() {

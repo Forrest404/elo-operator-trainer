@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "dev:local": "NO_SSL=1 vite --port 5174 --strictPort"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ELO Operator Trainer</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1d21; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+      canvas { display: block; touch-action: none; }
+      #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font-size: 20px; letter-spacing: 0.02em; }
+      #help { position: fixed; top: 12px; right: 12px; max-width: 340px; padding: 12px 14px; border-radius: 12px;
+              background: rgba(20, 22, 26, 0.72); color: #e8e8e8; font-size: 12px; line-height: 1.45; pointer-events: none; }
+      #help b { color: #F0561C; }
+      #help td:first-child { color: #aaa; padding-right: 10px; white-space: nowrap; vertical-align: top; }
+      #help p { margin: 8px 0 0; color: #bbb; }
+    </style>
+  </head>
+  <body>
+    <div id="loading">Loading…</div>
+    <div id="help"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -54,7 +54,7 @@ export const ROBOT = {
 
 export const PHYSICS = {
   hz: 120,
-  maxSubsteps: 4,
+  maxSubsteps: 3,
   gravity: -9.81,
   solverIterations: 8,
   /** A dish breaks if it hits something faster than this (m/s). ~0.5 m drop. */
@@ -69,7 +69,7 @@ export const OPERATOR = {
   /** Robot eye height above hip pivot, used to turn head lean into hip lean. */
   leanRadius: 0.46,
   /** Chase camera offset behind/above the robot (carriage frame). */
-  chaseOffset: { x: 0, y: 0.55, z: 1.7 },
+  chaseOffset: { x: 0.25, y: 0.6, z: 1.15 },
 };
 
 export const TASK = {

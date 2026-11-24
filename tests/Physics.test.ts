@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import * as THREE from 'three';
 import { initRapier, createWorld, RAPIER, PROP_GROUPS } from '../src/physics/Physics';
-import { loadPhysicsFromScene, type Prop } from '../src/physics/ColliderLoader';
+import { loadPhysicsFromScene } from '../src/physics/ColliderLoader';
 import { ImpactMonitor } from '../src/physics/Impacts';
 import { Robot } from '../src/robot/Robot';
 import { zeroCommand } from '../src/app/Controls';

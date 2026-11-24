@@ -3,6 +3,7 @@ import { RAPIER, ROBOT_GROUPS } from '../physics/Physics';
 import { ROBOT, PHYSICS } from '../config';
 import { solveArm, type ArmAngles, type Side } from './ArmIK';
 import type { RobotCommand } from '../app/Controls';
+import { mergeRigid } from '../render/merge';
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -110,6 +111,8 @@ export class Robot {
         o.receiveShadow = true;
       }
     });
+    // one draw call per material per moving part (Quest performance)
+    mergeRigid(this.root, (o) => o.name.startsWith('JNT_') || o.name.startsWith('TCP_') || o.name === 'EYE_Cam');
     this.measure();
   }
 
@@ -239,7 +242,7 @@ export class Robot {
       const palm = this.palms[s];
       for (const [f, dir] of [['A', -1], ['B', 1]] as const) {
         const node = this.j[`JNT_Finger${f}_${s}`];
-        const anchorLocal = this.rest.get(node)!.pos.clone().applyMatrix4(new THREE.Matrix4()); // finger rest in palm frame
+        const anchorLocal = this.rest.get(node)!.pos.clone(); // finger rest position in the palm frame
         const p = node.getWorldPosition(new THREE.Vector3());
         const r = node.getWorldQuaternion(new THREE.Quaternion());
         const body = world.createRigidBody(

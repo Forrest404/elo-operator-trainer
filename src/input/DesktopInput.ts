@@ -1,0 +1,97 @@
+import * as THREE from 'three';
+import type { InputState } from './InputState';
+import { newInput } from './InputState';
+
+/**
+ * Keyboard + mouse stand-in for the headset, producing the same InputState as XRInput,
+ * so the whole sim (calibration, IK, physics) runs identically on a laptop.
+ */
+export const DESKTOP_HELP = [
+  ['Drive', 'W A S D'],
+  ['Turn', 'Q / E'],
+  ['Shaft up / down', 'R / F'],
+  ['Move right hand', 'I J K L (fwd/left/back/right), U / O (down/up)'],
+  ['Move left hand', 'hold Shift + the same keys'],
+  ['Tilt / roll hands', '[ ]  and  , .  (Shift for left)'],
+  ['Grip right / left', 'hold M / N'],
+  ['Lean forward', 'hold V'],
+  ['Look around', 'drag with the mouse'],
+  ['A (start) / X (menu) / Y (camera)', 'Enter / Esc / C'],
+];
+
+export class DesktopInput {
+  readonly state: InputState = newInput();
+  private down = new Set<string>();
+  private yaw = 0;
+  private pitch = -0.2;
+  private dragging = false;
+  private handSpeed = 0.35; // m/s
+  private tilt = { left: 0, right: 0 };
+  private roll = { left: 0, right: 0 };
+  private baseQuat = { left: new THREE.Quaternion(), right: new THREE.Quaternion() };
+
+  constructor(dom: HTMLElement) {
+    addEventListener('keydown', (e) => {
+      this.down.add(e.code);
+      if (e.code === 'Tab') e.preventDefault();
+    });
+    addEventListener('keyup', (e) => this.down.delete(e.code));
+    addEventListener('blur', () => this.down.clear());
+    dom.addEventListener('pointerdown', (e) => {
+      if (e.button === 0) this.dragging = true;
+    });
+    addEventListener('pointerup', () => (this.dragging = false));
+    addEventListener('pointermove', (e) => {
+      if (!this.dragging) return;
+      this.yaw -= e.movementX * 0.004;
+      this.pitch = Math.max(-1.2, Math.min(1.0, this.pitch - e.movementY * 0.004));
+    });
+  }
+
+  /** Put the virtual hands at given rig-local poses (desktop auto-aligns to the ghost hands). */
+  placeHands(l: THREE.Vector3, lq: THREE.Quaternion, r: THREE.Vector3, rq: THREE.Quaternion) {
+    this.state.left.pos.copy(l);
+    this.baseQuat.left.copy(lq);
+    this.state.right.pos.copy(r);
+    this.baseQuat.right.copy(rq);
+    this.tilt.left = this.tilt.right = 0;
+    this.roll.left = this.roll.right = 0;
+  }
+
+  read(dt: number): InputState {
+    const s = this.state;
+    const k = (c: string) => (this.down.has(c) ? 1 : 0);
+    const shift = k('ShiftLeft') || k('ShiftRight');
+    const lean = k('KeyV') * 0.22;
+    s.head.quat.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
+    s.head.pos.set(0, 1.6 - lean * 0.25, -lean);
+
+    s.left.connected = s.right.connected = true;
+    s.left.stickY = k('KeyS') - k('KeyW');
+    s.left.stickX = k('KeyD') - k('KeyA');
+    s.right.stickX = k('KeyE') - k('KeyQ');
+    s.right.stickY = 0;
+    s.right.primary = !!(k('Enter') || k('KeyF')); // A: start / shaft down
+    s.right.secondary = !!k('KeyR'); // B: shaft up
+    s.left.primary = !!k('Escape'); // X
+    s.left.secondary = !!k('KeyC'); // Y
+    s.right.trigger = k('KeyM');
+    s.left.trigger = k('KeyN');
+
+    const hand = shift ? s.left : s.right;
+    const side = shift ? 'left' : 'right';
+    const v = this.handSpeed * dt;
+    hand.pos.x += (k('KeyL') - k('KeyJ')) * v;
+    hand.pos.y += (k('KeyO') - k('KeyU')) * v;
+    hand.pos.z += (k('KeyK') - k('KeyI')) * v;
+    this.tilt[side] += (k('BracketRight') - k('BracketLeft')) * dt * 1.5;
+    this.roll[side] += (k('Period') - k('Comma')) * dt * 1.5;
+    for (const h of ['left', 'right'] as const) {
+      s[h].quat.copy(this.baseQuat[h]).multiply(_q.setFromAxisAngle(_x, this.tilt[h])).multiply(_q.setFromAxisAngle(_y, this.roll[h]));
+    }
+    return s;
+  }
+}
+const _q = new THREE.Quaternion();
+const _x = new THREE.Vector3(1, 0, 0);
+const _y = new THREE.Vector3(0, 1, 0);
