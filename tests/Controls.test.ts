@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { mapControls, transition, deadzone } from '../src/app/Controls';
 import { ButtonEdges, newInput } from '../src/input/InputState';
-import { computeOffset, headYaw, leanFromHead, handsAligned } from '../src/app/Calibration';
+import { computeOffset, headYaw, humanLean, robotLean, leanPoint, handsAligned } from '../src/app/Calibration';
 
 const press = (p: Partial<ButtonEdges['pressed']>) => ({ a: false, b: false, x: false, y: false, lt: false, rt: false, ...p });
 
@@ -79,11 +79,20 @@ describe('calibration', () => {
     const h = handFwd.applyMatrix4(O);
     expect(h.z).toBeCloseTo(eye.z - 0.3, 6);
   });
-  it('leaning the head forward leans the hip, clamped', () => {
+  it('leaning forward at the hips (head forward and down) gives the hip lean angle', () => {
     const eye = new THREE.Vector3(0, 0.5, 0);
-    expect(leanFromHead(new THREE.Vector3(0, 0.5, 0.1), eye, 0.46, 0.7)).toBe(0);
-    expect(leanFromHead(new THREE.Vector3(0, 0.5, -0.2), eye, 0.46, 0.7)).toBeCloseTo(Math.asin(0.2 / 0.46));
-    expect(leanFromHead(new THREE.Vector3(0, 0.5, -0.9), eye, 0.46, 0.7)).toBe(0.7);
+    const pivot = new THREE.Vector3(0, 0.5 - 0.72, 0);
+    // operator bends 30 degrees at the hips: head moves forward 0.36 m and down 0.1 m
+    const head = leanPoint(eye, pivot, Math.PI / 6);
+    expect(head.z).toBeCloseTo(-0.36, 2);
+    expect(head.y).toBeLessThan(0.41);
+    expect(humanLean(head, eye, 0.72)).toBeCloseTo(Math.PI / 6, 5);
+    expect(robotLean(Math.PI / 6, 0.05, 0.7)).toBeCloseTo(Math.PI / 6 - 0.05, 5);
+    // just looking down / small sway does not lean the robot
+    expect(robotLean(humanLean(new THREE.Vector3(0, 0.49, -0.02), eye, 0.72), 0.05, 0.7)).toBe(0);
+    // leaning back never leans the robot backwards; huge leans are clamped
+    expect(robotLean(humanLean(new THREE.Vector3(0, 0.5, 0.2), eye, 0.72), 0.05, 0.7)).toBe(0);
+    expect(robotLean(1.2, 0.05, 0.7)).toBe(0.7);
   });
   it('alignment needs both hands within tolerance', () => {
     const g = new THREE.Vector3();

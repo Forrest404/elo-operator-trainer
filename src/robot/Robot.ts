@@ -95,11 +95,15 @@ export class Robot {
   private links: KinLink[] = [];
   private fingers: Finger[] = [];
   private palms: Record<Side, KinLink> = {} as any;
-  private yawRate = 0;
   private wheelSpin = 0;
   grip: Record<Side, number> = { L: 0, R: 0 };
   readonly reached: Record<Side, boolean> = { L: true, R: true };
   private spawn = { pos: new THREE.Vector3(), yaw: 0 };
+  private world!: RAPIER.World;
+  /** Collision probes: link shapes tested against the fixed kitchen before each motion. */
+  private probes: Probe[] = [];
+  /** True while that part of the robot is pressed against fixed geometry (for haptics/UI). */
+  readonly blocked: Record<'body' | Side | 'base', boolean> = { body: false, L: false, R: false, base: false };
 
   constructor(model: THREE.Object3D) {
     this.root = model.getObjectByName('ROBOT_Root') ?? model;
@@ -213,8 +217,14 @@ export class Robot {
     this.applyPose();
     this.root.updateMatrixWorld(true);
 
-    const kin = (node: string, shapes: RAPIER.ColliderDesc[]) => {
+    this.world = world;
+    const kin = (node: string, shapes: RAPIER.ColliderDesc[], group: ProbeGroup) => {
       const n = this.j[node];
+      for (const d of shapes) {
+        const t = d.translation;
+        const r = d.rotation;
+        this.probes.push({ node: n, shape: d.shape, pos: new THREE.Vector3(t.x, t.y, t.z), rot: new THREE.Quaternion(r.x, r.y, r.z, r.w), group });
+      }
       const p = n.getWorldPosition(new THREE.Vector3());
       const r = n.getWorldQuaternion(new THREE.Quaternion());
       const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(p.x, p.y, p.z).setRotation(r));
@@ -224,17 +234,17 @@ export class Robot {
       return link;
     };
     const C = RAPIER.ColliderDesc;
-    kin('JNT_Shaft', [C.cuboid(0.028, 0.265, 0.028).setTranslation(0, -0.115, 0)]);
-    kin('JNT_Hip', [C.ball(0.104), C.cuboid(0.16, 0.1225, 0.105).setTranslation(0, 0.205, 0)]);
-    kin('JNT_HeadTilt', [C.cylinder(0.088, 0.095).setRotation(_q.setFromAxisAngle(Z, Math.PI / 2))]);
+    kin('JNT_Shaft', [C.cuboid(0.028, 0.265, 0.028).setTranslation(0, -0.115, 0)], 'column');
+    kin('JNT_Hip', [C.ball(0.104), C.cuboid(0.16, 0.1225, 0.105).setTranslation(0, 0.205, 0)], 'torso');
+    kin('JNT_HeadTilt', [C.cylinder(0.088, 0.095).setRotation(new THREE.Quaternion().setFromAxisAngle(Z, Math.PI / 2))], 'head');
     for (const s of SIDES) {
-      kin(`JNT_ShoulderPitch_${s}`, [C.cylinder(0.039, 0.098).setRotation(_q.setFromAxisAngle(Z, Math.PI / 2))]);
-      kin(`JNT_ShoulderAbd_${s}`, [C.capsule(0.1, 0.05).setTranslation(0, -0.13, 0)]);
-      kin(`JNT_Elbow_${s}`, [C.capsule(0.08, 0.045).setTranslation(0, -0.115, 0)]);
+      kin(`JNT_ShoulderPitch_${s}`, [C.cylinder(0.039, 0.098).setRotation(new THREE.Quaternion().setFromAxisAngle(Z, Math.PI / 2))], s);
+      kin(`JNT_ShoulderAbd_${s}`, [C.capsule(0.1, 0.05).setTranslation(0, -0.13, 0)], s);
+      kin(`JNT_Elbow_${s}`, [C.capsule(0.08, 0.045).setTranslation(0, -0.115, 0)], s);
       this.palms[s] = kin(`JNT_WristYaw_${s}`, [
         C.cuboid(0.029, 0.032, 0.028).setTranslation(0, -0.06, 0),
         C.cuboid(0.024, 0.028, 0.02).setTranslation(0, -0.055, -0.062),
-      ]);
+      ], s);
     }
     // gripper jaws
     const G = ROBOT.gripper;
@@ -344,12 +354,28 @@ export class Robot {
     this._prevBasePos.set(bt.x, 0, bt.z);
     this._prevBaseQuat.set(br.x, br.y, br.z, br.w);
 
-    // --- shaft, hip, head
+    // Every motion is checked against the fixed kitchen (counters, tables, walls, floor) before it
+    // happens: a link that would enter it stops at the surface, like the real robot's arm would.
+    this.pose();
+    const was = { body: this.hits(BODY), L: this.hits(ARM_L), R: this.hits(ARM_R) };
+
+    // --- shaft, hip, head (move the whole upper body, arms included)
+    const f0 = { shaft: s.shaft, hip: s.hip, pan: s.pan, tilt: s.tilt };
     T.shaft = clamp(T.shaft + cmd.shaft * R.shaft.speed * dt, R.shaft.min, R.shaft.max);
-    s.shaft = approach(s.shaft, T.shaft, R.shaft.speed * dt);
-    s.hip = approach(s.hip, clamp(T.hip, R.hip.min, R.hip.max), R.hip.speed * dt);
-    s.pan = approach(s.pan, clamp(T.pan, R.head.panMin, R.head.panMax), R.head.speed * dt);
-    s.tilt = approach(s.tilt, clamp(T.tilt, R.head.tiltMin, R.head.tiltMax), R.head.speed * dt);
+    const f1 = {
+      shaft: approach(s.shaft, T.shaft, R.shaft.speed * dt),
+      hip: approach(s.hip, clamp(T.hip, R.hip.min, R.hip.max), R.hip.speed * dt),
+      pan: approach(s.pan, clamp(T.pan, R.head.panMin, R.head.panMax), R.head.speed * dt),
+      tilt: approach(s.tilt, clamp(T.tilt, R.head.tiltMin, R.head.tiltMax), R.head.speed * dt),
+    };
+    const bodyFree = this.tryMove((k) => {
+      s.shaft = lerp(f0.shaft, f1.shaft, k);
+      s.hip = lerp(f0.hip, f1.hip, k);
+      s.pan = lerp(f0.pan, f1.pan, k);
+      s.tilt = lerp(f0.tilt, f1.tilt, k);
+    }, BODY, was.body);
+    if (!bodyFree) T.shaft = s.shaft; // don't wind up the shaft target against an obstacle
+    this.blocked.body = !bodyFree;
 
     // --- arms: IK from carriage-frame wrist targets into the leaning torso frame
     const hipQ = _q2.setFromAxisAngle(X, -s.hip);
@@ -358,19 +384,30 @@ export class Robot {
       const p = T.wristPos[side];
       const q = T.wristQuat[side];
       if (!p || !q) continue;
-      // carriage -> torso (hip) frame -> shoulder frame
       _v.copy(p).sub(this.geo.hipInCarriage).applyQuaternion(hipQInv).sub(this.geo.shoulder[side]);
       _q4.copy(hipQInv).multiply(q);
       const r = solveArm(_v, _q4, side, _angles, this.geo.L1, this.geo.L2);
-      this.reached[side] = r.reached;
       const a = s.arm[side];
+      const from = { ...a };
       const step = R.arm.speed * dt;
-      a.pitch = approach(a.pitch, _angles.pitch, step);
-      a.abd = approach(a.abd, _angles.abd, step);
-      a.elbow = approach(a.elbow, _angles.elbow, step);
-      a.roll = approachAngle(a.roll, _angles.roll, step * 1.5);
-      a.wristPitch = approach(a.wristPitch, _angles.wristPitch, step * 1.5);
-      a.wristYaw = approach(a.wristYaw, _angles.wristYaw, step * 1.5);
+      const to: ArmAngles = {
+        pitch: approach(a.pitch, _angles.pitch, step),
+        abd: approach(a.abd, _angles.abd, step),
+        elbow: approach(a.elbow, _angles.elbow, step),
+        roll: approachAngle(a.roll, _angles.roll, step * 1.5),
+        wristPitch: approach(a.wristPitch, _angles.wristPitch, step * 1.5),
+        wristYaw: approach(a.wristYaw, _angles.wristYaw, step * 1.5),
+      };
+      const free = this.tryMove((k) => {
+        a.pitch = lerp(from.pitch, to.pitch, k);
+        a.abd = lerp(from.abd, to.abd, k);
+        a.elbow = lerp(from.elbow, to.elbow, k);
+        a.roll = from.roll + angDiff(from.roll, to.roll) * k;
+        a.wristPitch = lerp(from.wristPitch, to.wristPitch, k);
+        a.wristYaw = lerp(from.wristYaw, to.wristYaw, k);
+      }, side === 'L' ? ARM_L : ARM_R, was[side]);
+      this.blocked[side] = !free;
+      this.reached[side] = r.reached && free;
     }
 
     // --- base drive (mecanum: forward/strafe/turn), acceleration limited
@@ -385,16 +422,26 @@ export class Robot {
     const dvm = Math.hypot(dvx, dvz);
     const maxDv = B.maxAccel * dt;
     const k = dvm > maxDv ? maxDv / dvm : 1;
+    let vx = lv.x + dvx * k;
+    let vz = lv.z + dvz * k;
+    let wy = approach(this.base.angvel().y, cmd.turn * B.maxTurnRate, B.maxTurnAccel * dt);
+    // the base body itself is stopped by physics; the column, torso, head and arms ride on it,
+    // so check them too before letting the base move (slide along the obstacle if possible)
+    this.blocked.base = false;
+    if (!was.body && (Math.abs(vx) + Math.abs(vz) + Math.abs(wy)) > 1e-4 && this.hitsAfterBaseMove(vx, vz, wy, dt)) {
+      this.blocked.base = true;
+      if (!this.hitsAfterBaseMove(vx, 0, 0, dt)) (vz = 0), (wy = 0);
+      else if (!this.hitsAfterBaseMove(0, vz, 0, dt)) (vx = 0), (wy = 0);
+      else if (!this.hitsAfterBaseMove(0, 0, wy, dt)) (vx = 0), (vz = 0);
+      else vx = vz = wy = 0;
+    }
     const m = this.base.mass();
-    this.base.applyImpulse({ x: dvx * k * m, y: 0, z: dvz * k * m }, true);
-    this.yawRate = approach(this.base.angvel().y, cmd.turn * B.maxTurnRate, B.maxTurnAccel * dt);
-    this.base.setAngvel({ x: 0, y: this.yawRate, z: 0 }, true);
+    this.base.applyImpulse({ x: (vx - lv.x) * m, y: 0, z: (vz - lv.z) * m }, true);
+    this.base.setAngvel({ x: 0, y: wy, z: 0 }, true);
     this.wheelSpin += (Math.hypot(lv.x, lv.z) * Math.sign(lv.x * fwd.x + lv.z * fwd.z || 1) / 0.045) * dt;
 
     // --- pose the rig at the current base pose, push kinematic targets
-    this.syncRootToBase(1);
-    this.applyPose();
-    this.root.updateMatrixWorld(true);
+    this.pose();
     for (const l of this.links) {
       l.node.matrixWorld.decompose(_v, _q, _s);
       l.body.setNextKinematicTranslation(_v);
@@ -413,6 +460,62 @@ export class Robot {
         f.joint.configureMotorPosition(G.travel, 4000, 60);
       }
     }
+  }
+
+  /** Update the visual rig (and therefore probe poses) from the base body and joint state. */
+  private pose() {
+    this.syncRootToBase(1);
+    this.applyPose();
+    this.root.updateMatrixWorld(true);
+  }
+
+  /** Does any probe in `groups` overlap fixed kitchen geometry at the current rig pose? */
+  hits(groups: ReadonlySet<ProbeGroup>) {
+    if (!this.world) return false;
+    let hit = false;
+    for (const p of this.probes) {
+      if (!groups.has(p.group)) continue;
+      _m.compose(p.pos, p.rot, _one).premultiply(p.node.matrixWorld).decompose(_pv, _pq, _ps);
+      this.world.intersectionsWithShape(_pv, _pq, p.shape, () => ((hit = true), false), RAPIER.QueryFilterFlags.ONLY_FIXED);
+      if (hit) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Apply a motion (apply(1) = full step). If it would push a probe into fixed geometry, find the
+   * largest fraction that doesn't (bisection) and stop there. Returns false when blocked.
+   * If the robot already overlaps something (e.g. after a reset), motion is allowed so it can escape.
+   */
+  private tryMove(apply: (k: number) => void, groups: ReadonlySet<ProbeGroup>, alreadyHit: boolean) {
+    apply(1);
+    this.pose();
+    if (alreadyHit || !this.hits(groups)) return true;
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 5; i++) {
+      const mid = (lo + hi) / 2;
+      apply(mid);
+      this.pose();
+      if (this.hits(groups)) hi = mid;
+      else lo = mid;
+    }
+    apply(lo);
+    this.pose();
+    return false;
+  }
+
+  /** Would the upper body / arms hit fixed geometry if the base moved with this velocity for dt? */
+  private hitsAfterBaseMove(vx: number, vz: number, wy: number, dt: number) {
+    const t = this.base.translation();
+    const r = this.base.rotation();
+    this.root.position.set(t.x + vx * dt * 2, 0, t.z + vz * dt * 2); // look one step ahead + margin
+    this.root.quaternion.set(r.x, r.y, r.z, r.w).multiply(_q.setFromAxisAngle(Y, wy * dt * 2));
+    this.applyPose();
+    this.root.updateMatrixWorld(true);
+    const hit = this.hits(BODY);
+    this.pose();
+    return hit;
   }
 
   /** After world.step(): read jaw openings back from physics for the visuals. */
@@ -447,6 +550,25 @@ export class Robot {
     return h;
   }
 }
+
+type ProbeGroup = 'column' | 'torso' | 'head' | Side;
+interface Probe {
+  node: THREE.Object3D;
+  shape: RAPIER.Shape;
+  pos: THREE.Vector3;
+  rot: THREE.Quaternion;
+  group: ProbeGroup;
+}
+const BODY: ReadonlySet<ProbeGroup> = new Set<ProbeGroup>(['column', 'torso', 'head', 'L', 'R']);
+const ARM_L: ReadonlySet<ProbeGroup> = new Set<ProbeGroup>(['L']);
+const ARM_R: ReadonlySet<ProbeGroup> = new Set<ProbeGroup>(['R']);
+const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+const _m = new THREE.Matrix4();
+const _one = new THREE.Vector3(1, 1, 1);
+const _pv = new THREE.Vector3();
+const _pq = new THREE.Quaternion();
+const _ps = new THREE.Vector3();
 
 function approachAngle(cur: number, target: number, maxStep: number) {
   let d = target - cur;

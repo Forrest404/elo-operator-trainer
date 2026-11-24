@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.elo.operatortrainer",
+      "sha256_cert_fingerprints": ["DB:1F:76:79:51:49:22:7C:83:C4:5D:76:67:9C:B3:F1:AC:82:98:65:82:96:5C:94:43:26:62:5B:11:71:25:DA"]
+    }
+  }
+]

@@ -26,6 +26,7 @@ export class DesktopInput {
   private pitch = -0.2;
   private dragging = false;
   private handSpeed = 0.35; // m/s
+  private leanAmt = 0;
   private tilt = { left: 0, right: 0 };
   private roll = { left: 0, right: 0 };
   private baseQuat = { left: new THREE.Quaternion(), right: new THREE.Quaternion() };
@@ -62,9 +63,10 @@ export class DesktopInput {
     const s = this.state;
     const k = (c: string) => (this.down.has(c) ? 1 : 0);
     const shift = k('ShiftLeft') || k('ShiftRight');
-    const lean = k('KeyV') * 0.22;
-    s.head.quat.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
-    s.head.pos.set(0, 1.6 - lean * 0.25, -lean);
+    // V = lean forward ~30 degrees at the hips: the head moves forward and down
+    this.leanAmt += ((k('KeyV') ? 0.52 : 0) - this.leanAmt) * Math.min(1, dt * 4);
+    s.head.quat.setFromEuler(new THREE.Euler(this.pitch - this.leanAmt * 0.5, this.yaw, 0, 'YXZ'));
+    s.head.pos.set(0, 0.88 + 0.72 * Math.cos(this.leanAmt), -0.72 * Math.sin(this.leanAmt));
 
     s.left.connected = s.right.connected = true;
     s.left.stickY = k('KeyS') - k('KeyW');

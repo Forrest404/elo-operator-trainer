@@ -7,6 +7,7 @@ import { Robot } from '../src/robot/Robot';
 import { zeroCommand } from '../src/app/Controls';
 import { inZone } from '../src/task/CleanupTask';
 import { loadGlb } from './helpers/assets';
+import { ROBOT } from '../src/config';
 
 let kitchen: THREE.Group;
 let robotModel: THREE.Group;
@@ -149,4 +150,55 @@ describe('robot physics (real robot.glb)', () => {
     expect(z).toBeLessThan(-1.0); // moved forward (-Z)
     expect(z).toBeGreaterThan(-1.5 + 0.1 + 0.27); // stopped by the wall, not through it
   });
+
+  const ALL = new Set(['column', 'torso', 'head', 'L', 'R'] as const);
+  const fixedBox = (world: RAPIER.World, c: [number, number, number], h: [number, number, number]) =>
+    world.createCollider(RAPIER.ColliderDesc.cuboid(...h).setTranslation(...c));
+
+  it('an arm pushed down into a table stops at the table surface', () => {
+    const { world, robot } = setup();
+    robot.state.arm.R = { ...ROBOT.restArm }; // forearms forward, hands above table height
+    robot.state.arm.L = { ...ROBOT.restArm, abd: -ROBOT.restArm.abd };
+    fixedBox(world, [0, 0.73, -0.55], [0.6, 0.02, 0.5]); // table top 0.75 m high, front edge 5 cm in front of the robot's centre
+    run(world, robot, 0.3);
+    expect(robot.hits(ALL)).toBe(false);
+    robot.root.updateMatrixWorld(true);
+    const C = robot.carriageMatrix().invert();
+    robot.targets.wristPos.R = new THREE.Vector3(0.27, 0.55, -0.5).applyMatrix4(C); // 20 cm below the surface
+    robot.targets.wristQuat.R = robot.geo.wristRestQuat.R.clone();
+    run(world, robot, 2.0);
+    expect(robot.blocked.R).toBe(true);
+    expect(robot.hits(new Set(['R']))).toBe(false); // never inside the table
+    const wrist = robot.j.JNT_WristYaw_R.getWorldPosition(new THREE.Vector3());
+    expect(wrist.y).toBeGreaterThan(0.75);
+    expect(wrist.y).toBeLessThan(0.85); // but it did come down onto the table
+    expect(wrist.z).toBeLessThan(-0.05); // and it is above the table, not beside it
+  });
+
+  it('driving into a table edge stops the robot when its column reaches the table', () => {
+    const { world, robot } = setup();
+    fixedBox(world, [0, 0.73, -1.2], [0.8, 0.02, 0.5]); // top only (base fits under it), edge at z = -0.7
+    run(world, robot, 3.0, { ...zeroCommand(), forward: 1 });
+    expect(robot.hits(ALL)).toBe(false);
+    const z = pos(robot.base).z;
+    expect(z).toBeLessThan(-0.2); // drove up to the table
+    expect(z).toBeGreaterThan(-0.7); // the column did not pass the edge
+  });
+
+  it('the hip leans forward on request, but stops when the torso meets a wall cabinet', () => {
+    const free = setup();
+    free.robot.targets.hip = 0.6;
+    run(free.world, free.robot, 1.5);
+    expect(free.robot.state.hip).toBeCloseTo(0.6, 2);
+
+    const { world, robot } = setup();
+    fixedBox(world, [0, 1.3, -0.5], [0.6, 0.35, 0.15]); // cabinet face at z = -0.35
+    robot.targets.hip = 0.6;
+    run(world, robot, 1.5);
+    expect(robot.blocked.body).toBe(true);
+    expect(robot.state.hip).toBeGreaterThan(0.05);
+    expect(robot.state.hip).toBeLessThan(0.55);
+    expect(robot.hits(ALL)).toBe(false);
+  });
 });
+

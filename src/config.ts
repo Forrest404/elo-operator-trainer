@@ -66,8 +66,10 @@ export const PHYSICS = {
 export const OPERATOR = {
   /** How close (m) each controller must be to its ghost hand before A starts the sim. */
   alignTolerance: 0.1,
-  /** Robot eye height above hip pivot, used to turn head lean into hip lean. */
-  leanRadius: 0.46,
+  /** Operator's eye height above their hips (typical adult), the pivot for measuring their lean. */
+  hipToEye: 0.72,
+  /** Lean smaller than this (rad, ~3 deg) is treated as normal head sway. */
+  leanDeadzone: 0.05,
   /** Chase camera offset behind/above the robot (carriage frame). */
   chaseOffset: { x: 0.25, y: 0.6, z: 1.15 },
 };

@@ -30,12 +30,28 @@ export function panTilt(qCarriage: THREE.Quaternion) {
   return { pan: e.y, tilt: e.x };
 }
 
-/** Forward lean (rad) of the hip from how far the operator's head moved forward. */
-export function leanFromHead(headCarriage: THREE.Vector3, eyeRest: THREE.Vector3, radius: number, max: number) {
+/**
+ * How far the operator is leaning forward at the hips (rad, + = forward). Leaning moves the head
+ * forward AND down around the hips, so the angle comes from the head position relative to a hip
+ * pivot `hipToEye` metres below where the head was at calibration. Looking down without leaning
+ * barely moves the head, so it doesn't count.
+ */
+export function humanLean(headCarriage: THREE.Vector3, eyeRest: THREE.Vector3, hipToEye: number) {
   const fwd = eyeRest.z - headCarriage.z; // forward is -Z
-  const s = Math.min(1, Math.max(0, fwd / radius));
-  return Math.min(max, Math.asin(s));
+  const up = headCarriage.y - (eyeRest.y - hipToEye);
+  return Math.atan2(fwd, Math.max(0.05, up));
 }
+
+/** Robot hip lean target from the operator's lean: small sways are ignored, then 1:1, clamped. */
+export function robotLean(humanAngle: number, deadzone: number, max: number) {
+  return Math.min(max, Math.max(0, humanAngle - deadzone));
+}
+
+/** Position of point `p` on a body that leans forward by `angle` about `pivot` (rotation about X). */
+export function leanPoint(p: THREE.Vector3, pivot: THREE.Vector3, angle: number, out = new THREE.Vector3()) {
+  return out.copy(p).sub(pivot).applyAxisAngle(_X, -angle).add(pivot);
+}
+const _X = new THREE.Vector3(1, 0, 0);
 
 export class Calibration {
   /** Operator rig-local -> carriage frame. */

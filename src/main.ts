@@ -12,7 +12,7 @@ import { XRInput } from './input/XRInput';
 import { DesktopInput, DESKTOP_HELP } from './input/DesktopInput';
 import { ButtonEdges, type InputState } from './input/InputState';
 import { mapControls, transition, zeroCommand, type AppState } from './app/Controls';
-import { Calibration, handsAligned, panTilt, leanFromHead } from './app/Calibration';
+import { Calibration, handsAligned, panTilt, humanLean, robotLean, leanPoint } from './app/Calibration';
 import { CleanupTask, type TaskItem } from './task/CleanupTask';
 import { Panel } from './ui/Panel';
 import { drawMenu, drawAlign, drawHud, drawResults } from './ui/Screens';
@@ -222,6 +222,14 @@ async function main() {
     (window as any).xrDevice = device;
   }
   document.body.appendChild(VRButton.createButton(renderer));
+  // Launched as the installed Quest app: the icon tap counts as the user gesture, so go straight into VR.
+  const isQuestApp = (window as any).getDigitalGoodsService !== undefined || matchMedia('(display-mode: standalone)').matches;
+  if (isQuestApp && xrSupported) {
+    navigator.xr!
+      .requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'layers'] })
+      .then((session) => renderer.xr.setSession(session))
+      .catch((e) => console.warn('Auto-enter VR failed; use the Enter VR button', e));
+  }
   renderer.xr.addEventListener('sessionstart', () => {
     // ask the Quest for 90 Hz when available (72 Hz otherwise)
     const session = renderer.xr.getSession() as any;
@@ -256,6 +264,9 @@ async function main() {
   const raycaster = new THREE.Raycaster();
   const tmpV = new THREE.Vector3();
   const tmpQ = new THREE.Quaternion();
+  const tmpA = new THREE.Vector3();
+  const tmpB = new THREE.Vector3();
+  const tmpC = new THREE.Vector3();
   const rigM = new THREE.Matrix4();
   const chaseM = new THREE.Matrix4();
   let cmd = zeroCommand();
@@ -357,7 +368,7 @@ async function main() {
     robot.targets.pan = pt.pan;
     robot.targets.tilt = pt.tilt;
     if (state === 'run') {
-      robot.targets.hip = leanFromHead(headC, eye, OPERATOR.leanRadius, ROBOT.hip.max);
+      robot.targets.hip = robotLean(humanLean(headC, eye, OPERATOR.hipToEye), OPERATOR.leanDeadzone, ROBOT.hip.max);
       for (const s of SIDES) {
         const h = input[HAND[s]];
         if (!h.connected) continue;
@@ -409,7 +420,15 @@ async function main() {
       const cx = THREE.MathUtils.clamp(hw.x, -2.8, 2.8) - hw.x;
       const cz = THREE.MathUtils.clamp(hw.z, -2.3, 2.3) - hw.z;
       rigM.premultiply(chaseM.makeTranslation(cx, 0, cz));
-    } else rigM.multiplyMatrices(C, calib.O);
+    } else {
+      // First person: keep the camera on the robot's real eye while leaning. If the robot's lean
+      // lags or is blocked by a counter, the view stays with the robot instead of passing through.
+      const lean = humanLean(headC, eye, OPERATOR.hipToEye);
+      const robotEye = leanPoint(eye, robot.geo.hipInCarriage, robot.state.hip, tmpA);
+      const humanEye = leanPoint(eye, tmpB.copy(eye).setY(eye.y - OPERATOR.hipToEye), lean, tmpC);
+      const c = robotEye.sub(humanEye);
+      rigM.multiplyMatrices(C, chaseM.makeTranslation(c.x, c.y, c.z)).multiply(calib.O);
+    }
     rig.matrix.copy(rigM);
     rig.matrixWorldNeedsUpdate = true;
 
