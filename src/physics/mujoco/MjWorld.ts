@@ -24,6 +24,7 @@ export interface MjContactInfo {
  */
 export class MjWorld {
   private stepCount = 0;
+  private hooks: (() => void)[] = [];
   private contactCache: MjContactInfo[] | null = null;
   /** scratch output buffer for MuJoCo functions that write 6 numbers */
   private buf6: any = null;
@@ -46,7 +47,13 @@ export class MjWorld {
     return this.model.opt.timestep;
   }
 
+  /** Run fn before every step (e.g. to set forces that depend on the current state). */
+  beforeStep(fn: () => void) {
+    this.hooks.push(fn);
+  }
+
   step() {
+    for (const h of this.hooks) h();
     this.mj.mj_step(this.model, this.data);
     this.stepCount++;
     this.contactCache = null;
@@ -82,6 +89,10 @@ export class MjWorld {
   }
   get xfrc(): Float64Array {
     return this.data.xfrc_applied;
+  }
+  /** generalized forces applied to each degree of freedom (persist until changed) */
+  get qfrc(): Float64Array {
+    return this.data.qfrc_applied;
   }
 
   bodyPos(b: number, out = new THREE.Vector3()) {

@@ -14,6 +14,8 @@ export interface RobotXml {
 
 /** Names the world builder gives things, so the runtime can find them again. */
 export const propBodyName = (i: number) => `prop${i}`;
+export const partBodyName = (i: number) => `part${i}`;
+export const partJointName = (i: number) => `part${i}_j`;
 export const staticGeomName = (i: number, name: string) => `w${i}_${escapeName(name)}`;
 
 /**
@@ -64,6 +66,40 @@ export function buildWorldXml(meta: SceneMeta, robot?: RobotXml) {
     })
     .join('\n    ');
 
+  // doors and drawers: one body each on a hinge/slide fixed to the world, closed at q = 0
+  const parts = meta.parts
+    .map((p, i) => {
+      const total = p.shapes.reduce((a, s) => a + s.volume, 0) || 1;
+      const geoms = p.shapes
+        .map((s, k) =>
+          `<geom ${attrs({
+            name: `${partBodyName(i)}_${k}`,
+            ...shapeGeomAttrs(s),
+            mass: (p.mass * s.volume) / total,
+            friction: vec(s.friction, H.torsion, H.roll),
+            condim: 3,
+            solref: vec(...H.solref),
+            solimp: vec(...H.solimp),
+            group: 2,
+          })}/>`,
+        )
+        .join('\n      ');
+      return `<body ${attrs({ name: partBodyName(i), pos: v3(p.pos), quat: quat(p.quat) })}>
+      <joint ${attrs({
+        name: partJointName(i),
+        type: p.joint,
+        axis: v3(p.axis),
+        range: vec(p.range[0], p.range[1]),
+        damping: p.damping,
+        frictionloss: p.frictionloss,
+        armature: MUJOCO.part.armature,
+        solreflimit: vec(...MUJOCO.part.solreflimit),
+      })}/>
+      ${geoms}
+    </body>`;
+    })
+    .join('\n    ');
+
   return `<mujoco model="elo-kitchen">
   <compiler angle="radian" autolimits="true"/>
   <option ${attrs({
@@ -79,6 +115,7 @@ export function buildWorldXml(meta: SceneMeta, robot?: RobotXml) {
   <worldbody>
     ${statics}
     ${props}
+    ${parts}
     ${robot?.worldbody ?? ''}
   </worldbody>
   ${robot?.actuators ? `<actuator>\n${robot.actuators}\n  </actuator>` : ''}

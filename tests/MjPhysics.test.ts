@@ -54,7 +54,7 @@ interface Setup {
 async function setup(o: Setup = {}) {
   const robot = new MjRobot(robotModel.clone(true));
   const scene = kitchen.clone(true);
-  const meta: SceneMeta = o.kitchen ? readSceneMeta(scene) : { statics: [FLOOR()], props: [], zones: [], spawn: new THREE.Vector3() };
+  const meta: SceneMeta = o.kitchen ? readSceneMeta(scene) : { statics: [FLOOR()], props: [], parts: [], zones: [], spawn: new THREE.Vector3() };
   meta.statics.push(...(o.statics ?? []));
   const rx = robot.buildXml(o.spawn ?? new THREE.Vector3());
   const w = await MjWorld.create(buildWorldXml(meta, { ...rx, worldbody: rx.worldbody + (o.extra ?? '') }));
@@ -90,7 +90,11 @@ describe('MuJoCo kitchen (real kitchen.glb)', () => {
     const { w, props, meta } = await setup({ kitchen: true });
     expect(props.length).toBeGreaterThanOrEqual(14);
     expect(meta.zones.map((z) => z.name).sort()).toEqual(['Bin', 'Rack', 'Sink']);
-    expect(meta.statics.length + meta.props.reduce((a, p) => a + p.shapes.length, 0)).toBe(124); // every COL_* shape authored in Blender
+    let authored = 0;
+    kitchen.traverse((o) => void (o.name.startsWith('COL_') && authored++));
+    expect(authored).toBeGreaterThan(500);
+    const shapes = (l: { shapes: unknown[] }[]) => l.reduce((a, p) => a + p.shapes.length, 0);
+    expect(meta.statics.length + shapes(meta.props) + shapes(meta.parts)).toBe(authored); // every COL_* shape authored in Blender
     expect(props.find((p) => p.label === 'Mug')!.body.mass()).toBeCloseTo(0.3, 3);
     void w;
   });

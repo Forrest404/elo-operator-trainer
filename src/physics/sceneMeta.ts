@@ -4,6 +4,8 @@ import * as THREE from 'three';
  * Engine-neutral reading of the physics metadata authored in Blender (see blender/build_kitchen.py):
  *  - COL_* empties carry a collision shape in their extras (box / cyl / ball) plus friction & restitution,
  *  - objects with extras.body === 'dynamic' are props (mass, label, kind, friction),
+ *  - PART_* empties are moving parts (doors, drawers): extras.joint = 'hinge' | 'slide' with axis, range,
+ *    mass, damping, frictionloss and a catch; their COL_* children move with them,
  *  - ZONE_* empties are task zones, SPAWN_Robot is the robot's start.
  * Both physics back ends (Rapier, MuJoCo) build their worlds from this.
  */
@@ -41,6 +43,29 @@ export interface PropDef {
   shapes: ShapeDef[];
 }
 
+/** A door or drawer: one body on one joint, fixed to the kitchen. q = 0 is closed. */
+export interface PartDef {
+  name: string;
+  label: string;
+  root: THREE.Object3D;
+  joint: 'hinge' | 'slide';
+  /** joint axis in the part root's frame (unit); positive q opens */
+  axis: THREE.Vector3;
+  /** [closed, fully open]: rad for hinges, m for slides */
+  range: [number, number];
+  mass: number;
+  damping: number;
+  frictionloss: number;
+  /** holding force/torque at closed, fading to 0 at catchRange */
+  catch: number;
+  catchRange: number;
+  /** world pose of the joint (the root) when closed */
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  /** shapes in the root's frame */
+  shapes: ShapeDef[];
+}
+
 export interface Zone {
   name: string;
   center: THREE.Vector3;
@@ -51,6 +76,7 @@ export interface SceneMeta {
   /** world-space static shapes */
   statics: ShapeDef[];
   props: PropDef[];
+  parts: PartDef[];
   zones: Zone[];
   spawn: THREE.Vector3;
 }
@@ -85,14 +111,16 @@ export function readSceneMeta(scene: THREE.Object3D): SceneMeta {
   const zones: Zone[] = [];
   let spawn = new THREE.Vector3();
   const dynamicRoots: THREE.Object3D[] = [];
+  const partRoots: THREE.Object3D[] = [];
   scene.traverse((o) => {
     if (o.userData?.body === 'dynamic') dynamicRoots.push(o);
+    else if (o.name.startsWith('PART_') && typeof o.userData?.joint === 'string') partRoots.push(o);
     else if (o.name.startsWith('ZONE_')) {
       zones.push({ name: o.name.slice(5), center: o.getWorldPosition(new THREE.Vector3()), half: new THREE.Vector3(o.userData.hx, o.userData.hy, o.userData.hz) });
     } else if (o.name === 'SPAWN_Robot') spawn = o.getWorldPosition(new THREE.Vector3());
   });
   const inDynamic = new Set<THREE.Object3D>();
-  for (const r of dynamicRoots) r.traverse((c) => inDynamic.add(c));
+  for (const r of [...dynamicRoots, ...partRoots]) r.traverse((c) => inDynamic.add(c));
 
   const statics: ShapeDef[] = [];
   scene.traverse((o) => {
@@ -103,19 +131,36 @@ export function readSceneMeta(scene: THREE.Object3D): SceneMeta {
 
   const props: PropDef[] = dynamicRoots.map((root) => {
     const ud = root.userData;
-    const pos = new THREE.Vector3();
-    const quat = new THREE.Quaternion();
-    root.matrixWorld.decompose(pos, quat, _s);
-    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
     const friction = ud.friction ?? 0.5;
     const restitution = ud.restitution ?? 0.1;
-    const shapes: ShapeDef[] = [];
-    root.traverse((c) => {
-      if (!isColliderNode(c)) return;
-      const s = shapeFrom(c, inv, friction, restitution);
-      if (s) shapes.push(s);
-    });
+    const { pos, quat, shapes } = bodyShapes(root, () => [friction, restitution]);
     return { name: root.name, label: ud.label ?? root.name, kind: ud.kind ?? 'item', root, mass: ud.mass, friction, restitution, pos, quat, shapes };
   });
-  return { statics, props, zones, spawn };
+  const parts: PartDef[] = partRoots.map((root) => {
+    const ud = root.userData;
+    const { pos, quat, shapes } = bodyShapes(root, (c) => [c.userData.friction ?? 0.5, c.userData.restitution ?? 0.1]);
+    const [ax, ay, az] = ud.axis as number[];
+    const [lo, hi] = ud.range as number[];
+    return {
+      name: root.name, label: ud.label ?? root.name, root, joint: ud.joint, axis: new THREE.Vector3(ax, ay, az).normalize(), range: [lo, hi],
+      mass: ud.mass, damping: ud.damping ?? 0, frictionloss: ud.frictionloss ?? 0, catch: ud.catch ?? 0, catchRange: ud.catchRange ?? 0,
+      pos, quat, shapes,
+    };
+  });
+  return { statics, props, parts, zones, spawn };
+}
+
+/** A body root's world pose and its COL_* shapes in the root's frame. */
+function bodyShapes(root: THREE.Object3D, surface: (c: THREE.Object3D) => [number, number]) {
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  root.matrixWorld.decompose(pos, quat, _s);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const shapes: ShapeDef[] = [];
+  root.traverse((c) => {
+    if (!isColliderNode(c)) return;
+    const s = shapeFrom(c, inv, ...surface(c));
+    if (s) shapes.push(s);
+  });
+  return { pos, quat, shapes };
 }

@@ -9,3 +9,4 @@ android/twa/
 *.aab
 .deploy/
 blender/assets/
+__pycache__/

@@ -41,7 +41,10 @@ describe('kitchen physics (real kitchen.glb)', () => {
     const { world, props, zones } = kitchenWorld();
     expect(props.length).toBeGreaterThanOrEqual(14);
     expect(zones.map((z) => z.name).sort()).toEqual(['Bin', 'Rack', 'Sink']);
-    expect(world.colliders.len()).toBe(124); // every COL_* empty authored in Blender
+    let authored = 0;
+    kitchen.traverse((o) => void (o.name.startsWith('COL_') && authored++));
+    expect(authored).toBeGreaterThan(500);
+    expect(world.colliders.len()).toBe(authored); // every COL_* empty authored in Blender (doors and drawers stay shut, fixed)
     const mug = props.find((p) => p.label === 'Mug')!;
     expect(mug.body.mass()).toBeCloseTo(0.3, 3);
   });
