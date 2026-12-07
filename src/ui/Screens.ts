@@ -6,7 +6,7 @@ const ORANGE = '#F0561C';
 const GREEN = '#43C463';
 const fmt = (s: number) => `${Math.floor(s / 60)}:${Math.floor(s % 60).toString().padStart(2, '0')}`;
 
-export function drawMenu(p: Panel, best: number | null, xr: boolean) {
+export function drawMenu(p: Panel, best: number | null, xr: boolean, note = '') {
   p.begin();
   p.text('ELO', 60, 120, 96, ORANGE, 800);
   p.text('Operator Trainer', 260, 120, 64, '#fff', 600);
@@ -16,6 +16,7 @@ export function drawMenu(p: Panel, best: number | null, xr: boolean) {
     : ['WASD drive · Q/E turn · R/F shaft · V lean', 'IJKL / U O move hand, [ ] , . tilt/roll (Shift = left)', 'M / N squeeze claw (B / Z half) · drag mouse to look', 'C: switch camera · Esc: back to this menu'];
   lines.forEach((l, i) => p.text(l, 62, 260 + i * 50, 32, '#ddd'));
   p.button('start', 'Start', 62, 490, 300, 92);
+  if (note) p.text(note, 400, 515, 28, note.startsWith('Physics') ? GREEN : ORANGE, 600);
   if (best != null) p.text(`Best score: ${best.toFixed(1)} s`, 400, 548, 34, MUTED);
   p.end();
 }

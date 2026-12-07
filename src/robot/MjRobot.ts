@@ -260,6 +260,16 @@ export class MjRobot extends Robot {
   }
 
   // ---------------------------------------------------------------- state
+  /** Jaw openings (m): L-A, L-B, R-A, R-B, for drawing on another device. */
+  fingerOpenings() {
+    return SIDES.flatMap((s) => (['A', 'B'] as const).map((f) => this.fingerOpen.get(this.fingerNodes[jawJoint(f, s)]) ?? this.state.jaw[s]));
+  }
+
+  /** How far the wheels have turned (rad). */
+  get wheelAngle() {
+    return this.wheelSpin;
+  }
+
   /** Put the robot back at its spawn point in its rest pose (props are reset separately). */
   override reset() {
     const qpos = this.w.qpos;

@@ -17,6 +17,17 @@ It opens from a link in the Quest browser, so there's nothing to install.
    (it's a local self‑signed certificate), then tap **Enter VR**.
 3. For a hosted version, run `npm run build` and upload `dist/` to any HTTPS static host.
 
+## Physics on the Mac
+
+The Mac runs MuJoCo at 500 Hz; the headset sends your hands, head and sticks and draws the result.
+
+- **Wi‑Fi:** `npm run mac`, then open `https://<this-mac's-LAN-IP>:5173` in the Quest browser.
+- **USB** (if Wi‑Fi is blocked or laggy; needs developer mode and `adb`): `npm run mac:usb`, then
+  `adb reverse tcp:5174 tcp:5174`, then open `http://localhost:5174` in the Quest browser.
+
+The menu shows the round-trip time. The terminal reports the simulation speed (1.00x is real time).
+One headset drives at a time. This mode needs the Mac; the hosted/offline app still runs on its own.
+
 ## Controls (Quest Touch controllers)
 
 | Input | What it does |
@@ -55,7 +66,8 @@ Without a headset, Meta's WebXR emulator (IWER) is installed automatically so **
 - `src/config.ts`: every tunable number (joint limits, speeds, grip force, penalties).
   Replace the estimates with the real robot's specs here.
 - `src/robot/`: analytic arm IK and the robot's physical body.
-- `src/physics/`: Rapier world, collider loading from Blender metadata, impact detection.
+- `src/physics/`: Rapier and MuJoCo worlds, collider loading from Blender metadata, impact detection.
+- `server/`, `src/net/`: physics on the Mac, and the headset's link to it.
 - `src/app/`: control mapping, app states, operator↔robot calibration.
 - `src/task/CleanupTask.ts`: the scored drill.
 - `tests/`: `npm test` covers IK, controls and app flow, calibration, scoring, and physics on the real

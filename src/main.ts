@@ -13,6 +13,9 @@ import { buildWorldXml } from './physics/mujoco/buildWorldXml';
 import { MjWorld } from './physics/mujoco/MjWorld';
 import { mjProps } from './physics/mujoco/mjProps';
 import { MjImpactMonitor } from './physics/mujoco/MjImpacts';
+import { connectToMac } from './net/connect';
+import type { RemoteSim } from './net/RemoteSim';
+import type { RobotCommand } from './app/Controls';
 import type { Side } from './robot/ArmIK';
 import { XRInput } from './input/XRInput';
 import { DesktopInput, DESKTOP_HELP } from './input/DesktopInput';
@@ -76,8 +79,10 @@ async function main() {
   }
 
   // ------------------------------------------------------------------ assets + physics
-  // physics engine: MuJoCo (robotics-grade, ?physics=mujoco) or Rapier (default, until the switch-over)
-  const ENGINE: 'mujoco' | 'rapier' = new URLSearchParams(location.search).get('physics') === 'mujoco' ? 'mujoco' : 'rapier';
+  // physics engine: 'mac' = the Mac that served this page runs MuJoCo (`npm run mac`), otherwise on
+  // this device: MuJoCo (?physics=mujoco) or Rapier (default, until the switch-over)
+  const ENGINE: 'mac' | 'mujoco' | 'rapier' =
+    import.meta.env.VITE_PHYSICS === 'mac' ? 'mac' : new URLSearchParams(location.search).get('physics') === 'mujoco' ? 'mujoco' : 'rapier';
   setLoading('Loading physics…');
   if (ENGINE === 'rapier') await initRapier();
   setLoading('Loading kitchen and robot…');
@@ -99,10 +104,37 @@ async function main() {
   let props: Prop[];
   let zones: ReturnType<typeof readSceneMeta>['zones'];
   let robot: Robot;
-  let impacts: { sample(baseSpeed: number, dt: number): void; drain(): void; onBreak: (p: Prop, v: number) => void; onBump: (v: number) => void };
-  let stepWorld: () => void;
-  let stepper: FixedStepper;
-  if (ENGINE === 'mujoco') {
+  let impacts: { onBreak: (p: Prop, v: number) => void; onBump: (v: number) => void };
+  /** advance the world by one rendered frame; returns the blend factor between physics steps */
+  let tick: (dt: number, cmd: RobotCommand) => number;
+  let remote: RemoteSim | null = null;
+  const localTick = (stepper: FixedStepper, mon: { sample(speed: number, dt: number): void; drain(): void }, stepWorld: () => void) =>
+    (dt: number, cmd: RobotCommand) =>
+      stepper.advance(dt, (h) => {
+        for (const p of props) {
+          const tr = p.body.translation();
+          const ro = p.body.rotation();
+          p.prev.pos.set(tr.x, tr.y, tr.z);
+          p.prev.quat.set(ro.x, ro.y, ro.z, ro.w);
+        }
+        robot.preStep(cmd, h);
+        mon.sample(robot.speed, h);
+        stepWorld();
+        mon.drain();
+        robot.postStep();
+      });
+  if (ENGINE === 'mac') {
+    const sim = connectToMac(kitchen, robotGltf.scene, propRoot);
+    remote = sim;
+    ({ props, zones, robot } = sim);
+    impacts = sim;
+    tick = (_dt, cmd) => {
+      const now = performance.now();
+      sim.send(cmd, now);
+      sim.frame(now);
+      return 1;
+    };
+  } else if (ENGINE === 'mujoco') {
     const meta = readSceneMeta(kitchen);
     const r = new MjRobot(robotGltf.scene);
     setLoading('Building the MuJoCo world…');
@@ -113,8 +145,7 @@ async function main() {
     robot = r;
     const mon = new MjImpactMonitor(w, props, r.colliderHandles());
     impacts = mon;
-    stepWorld = () => w.step();
-    stepper = new FixedStepper(MUJOCO.hz, MUJOCO.maxSubsteps);
+    tick = localTick(new FixedStepper(MUJOCO.hz, MUJOCO.maxSubsteps), mon, () => w.step());
     (window as any).mj = w;
     console.info(`physics: MuJoCo ${MUJOCO.hz} Hz, ${w.model.nbody} bodies, ${w.model.ngeom} shapes`);
   } else {
@@ -126,8 +157,7 @@ async function main() {
     robot.buildPhysics(world, loaded.spawn, 0);
     const mon = new ImpactMonitor(world, props, robot.colliderHandles(), loaded.fixed);
     impacts = mon;
-    stepWorld = () => world.step(mon.events);
-    stepper = new FixedStepper();
+    tick = localTick(new FixedStepper(), mon, () => world.step(mon.events));
     (window as any).world = world;
   }
   // props are now out of the kitchen tree: bake the static room into one mesh per material
@@ -379,8 +409,16 @@ async function main() {
   const rigM = new THREE.Matrix4();
   const chaseM = new THREE.Matrix4();
   let cmd = zeroCommand();
+  let lastLink = 'connecting';
+  const linkNote = () => {
+    if (!remote) return '';
+    const link = remote.status(performance.now());
+    if (link === 'ok') return `Physics on the Mac · ${Math.round(remote.rtt)} ms round trip`;
+    if (link === 'busy') return 'Another headset or tab is driving';
+    return link === 'lost' ? 'Lost the connection to the Mac' : 'Connecting to the Mac…';
+  };
   let fpsAcc = 0, fpsN = 0;
-  (window as any).sim = { robot, props, engine: ENGINE, world: (window as any).mj ?? (window as any).world, renderer, get state() { return state; }, get task() { return task; }, zones, calib, desktop, fps: 0 };
+  (window as any).sim = { robot, props, remote, engine: ENGINE, world: (window as any).mj ?? (window as any).world, renderer, get state() { return state; }, get task() { return task; }, zones, calib, desktop, fps: 0 };
 
   renderer.setAnimationLoop(() => {
     timer.update();
@@ -521,20 +559,14 @@ async function main() {
       }
     }
 
-    // --- physics (fixed 120 Hz)
-    const alpha = stepper.advance(dt, (h) => {
-      for (const p of props) {
-        const tr = p.body.translation();
-        const ro = p.body.rotation();
-        p.prev.pos.set(tr.x, tr.y, tr.z);
-        p.prev.quat.set(ro.x, ro.y, ro.z, ro.w);
-      }
-      robot.preStep(cmd, h);
-      impacts.sample(robot.speed, h);
-      stepWorld();
-      impacts.drain();
-      robot.postStep();
-    });
+    // --- physics (here, or on the Mac)
+    const alpha = tick(dt, cmd);
+    if (remote) {
+      const link = remote.status(performance.now());
+      if (link === 'lost' && lastLink === 'ok') say('Lost the connection to the Mac');
+      if (link === 'ok' && lastLink === 'lost') say('Mac reconnected');
+      lastLink = link;
+    }
 
     // --- visuals
     robot.syncRootToBase(alpha);
@@ -628,7 +660,7 @@ async function main() {
       }
     }
     placeHud(xr);
-    if (state === 'menu') drawMenu(menu, best(), xr);
+    if (state === 'menu') drawMenu(menu, best(), xr, linkNote());
     else if (state === 'align') drawAlign(align, alignStatus, xr);
     if (state === 'run') {
       const count = (kind: string) => props.filter((p) => p.kind === kind).length;

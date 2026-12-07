@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
+    "mac": "VITE_PHYSICS=mac vite --host --port 5173 --strictPort",
+    "mac:usb": "VITE_PHYSICS=mac NO_SSL=1 vite --host 127.0.0.1 --port 5174 --strictPort",
     "build": "vite build",
     "preview": "vite preview --host",
     "test": "vitest run",
@@ -20,10 +22,12 @@
   "devDependencies": {
     "@iwer/devui": "^2.8.0",
     "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "iwer": "^2.8.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.1",
+    "ws": "^8.23.1"
   }
 }

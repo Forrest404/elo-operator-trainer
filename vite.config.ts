@@ -71,10 +71,22 @@ self.addEventListener('fetch', (e) => {
 });
 `;
 
+/** `npm run mac`: this computer runs the physics and the headset only draws (see server/). */
+function macPhysics(): Plugin {
+  return {
+    name: 'elo-mac-physics',
+    apply: 'serve',
+    async configureServer(server) {
+      const { start } = await server.ssrLoadModule('/server/start.ts');
+      await start(server.httpServer, server.config.root, (s: string) => server.config.logger.info(`[sim] ${s}`));
+    },
+  };
+}
+
 // HTTPS is required for WebXR on the Quest browser when served over the LAN.
 export default defineConfig(({ command }) => ({
   base: './',
-  plugins: [...(command === 'serve' && process.env.NO_SSL !== '1' ? [basicSsl()] : []), offlineCache()],
+  plugins: [...(command === 'serve' && process.env.NO_SSL !== '1' ? [basicSsl()] : []), offlineCache(), ...(process.env.VITE_PHYSICS === 'mac' ? [macPhysics()] : [])],
   server: { port: 5173, host: true },
   build: {
     target: 'es2022',
