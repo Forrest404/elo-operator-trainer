@@ -8,3 +8,4 @@ android/twa/
 *.apk
 *.aab
 .deploy/
+blender/assets/
