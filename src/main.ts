@@ -9,6 +9,8 @@ import { ImpactMonitor } from './physics/Impacts';
 import { Robot } from './robot/Robot';
 import { MjRobot } from './robot/MjRobot';
 import { readSceneMeta } from './physics/sceneMeta';
+import { closeParts, mjParts } from './physics/mujoco/mjParts';
+import { showPart, viewParts, type ViewPart } from './physics/parts';
 import { buildWorldXml } from './physics/mujoco/buildWorldXml';
 import { MjWorld } from './physics/mujoco/MjWorld';
 import { mjProps } from './physics/mujoco/mjProps';
@@ -108,6 +110,10 @@ async function main() {
   /** advance the world by one rendered frame; returns the blend factor between physics steps */
   let tick: (dt: number, cmd: RobotCommand) => number;
   let remote: RemoteSim | null = null;
+  /** shut every door and drawer (engines where they move) */
+  let closeAll = () => {};
+  /** door and drawer nodes posed by the physics (none in Rapier mode: there they are part of the static kitchen) */
+  let partViews: ViewPart[] = [];
   const localTick = (stepper: FixedStepper, mon: { sample(speed: number, dt: number): void; drain(): void }, stepWorld: () => void) =>
     (dt: number, cmd: RobotCommand) =>
       stepper.advance(dt, (h) => {
@@ -126,6 +132,7 @@ async function main() {
   if (ENGINE === 'mac') {
     const sim = connectToMac(kitchen, robotGltf.scene, propRoot);
     remote = sim;
+    partViews = sim.parts;
     ({ props, zones, robot } = sim);
     impacts = sim;
     tick = (_dt, cmd) => {
@@ -141,11 +148,23 @@ async function main() {
     const w = await MjWorld.create(buildWorldXml(meta, r.buildXml(meta.spawn, 0)));
     r.attach(w);
     props = mjProps(w, meta, kitchen, propRoot);
+    const parts = mjParts(w, meta);
+    const views = (partViews = viewParts(meta, propRoot));
+    (window as any).parts = parts;
     zones = meta.zones;
     robot = r;
     const mon = new MjImpactMonitor(w, props, r.colliderHandles());
     impacts = mon;
-    tick = localTick(new FixedStepper(MUJOCO.hz, MUJOCO.maxSubsteps), mon, () => w.step());
+    const step = localTick(new FixedStepper(MUJOCO.hz, MUJOCO.maxSubsteps), mon, () => w.step());
+    tick = (dt, cmd) => {
+      const k = step(dt, cmd);
+      parts.forEach((p, i) => showPart(views[i], p.q));
+      return k;
+    };
+    closeAll = () => {
+      closeParts(parts);
+      w.forward();
+    };
     (window as any).mj = w;
     console.info(`physics: MuJoCo ${MUJOCO.hz} Hz, ${w.model.nbody} bodies, ${w.model.ngeom} shapes`);
   } else {
@@ -167,6 +186,10 @@ async function main() {
   console.info(`static kitchen: ${merged.before} meshes -> ${merged.after} draw calls`);
   props.forEach((p) => p.object.traverse((o) => ((o as THREE.Mesh).isMesh ? ((o.castShadow = true), (o.receiveShadow = true)) : 0)));
   props.forEach((p) => mergeRigid(p.object, () => false)); // e.g. a chair: 8 meshes -> 3
+  partViews.forEach((p) => {
+    p.object.traverse((o) => ((o as THREE.Mesh).isMesh ? ((o.castShadow = true), (o.receiveShadow = true)) : 0));
+    mergeRigid(p.object, () => false);
+  });
 
   scene.add(robotGltf.scene);
 
@@ -326,6 +349,7 @@ async function main() {
   }
   function resetWorld() {
     props.forEach(resetProp);
+    closeAll();
     props.forEach((p) => restoreLook(p));
     robot.reset();
     task = newTask();

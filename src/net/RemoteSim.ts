@@ -4,6 +4,7 @@ import type { Prop } from '../physics/ColliderLoader';
 import type { RobotCommand } from '../app/Controls';
 import { RemoteRobot } from './RemoteRobot';
 import { remoteProps, type RemoteBody } from './RemoteProps';
+import { showPart, viewParts, type ViewPart } from '../physics/parts';
 import { LOST_AFTER_MS, PROP_STRIDE, type ClientMsg, type Pose, type ServerMsg, type StateMsg } from './protocol';
 import type { Side } from '../robot/ArmIK';
 
@@ -16,6 +17,8 @@ export type LinkStatus = 'connecting' | 'ok' | 'lost' | 'busy';
 export class RemoteSim {
   readonly robot: RemoteRobot;
   readonly props: Prop[];
+  /** doors and drawers, posed from the Mac's joint values */
+  readonly parts: ViewPart[];
   readonly zones: Zone[];
   /** round trip headset -> Mac -> headset (ms) */
   rtt = 0;
@@ -30,6 +33,7 @@ export class RemoteSim {
   constructor(kitchen: THREE.Object3D, robotModel: THREE.Object3D, propRoot: THREE.Object3D, private out: (data: string) => void) {
     const meta = readSceneMeta(kitchen);
     this.props = remoteProps(meta, kitchen, propRoot);
+    this.parts = viewParts(meta, propRoot);
     this.zones = meta.zones;
     this.robot = new RemoteRobot(robotModel, meta.spawn);
     this.robot.onReset = () => {
@@ -63,7 +67,7 @@ export class RemoteSim {
     if (m.t === 'hello') {
       this.busy = false;
       const mine = this.props.map((p) => p.name).join();
-      if (m.props.join() !== mine) throw new Error('The Mac is running a different kitchen: reload the page');
+      if (m.props.join() !== mine || (m.parts ?? []).join() !== this.parts.map((p) => p.name).join()) throw new Error('The Mac is running a different kitchen: reload the page');
       // reset while we were disconnected: tell the Mac now. Otherwise adopt its count.
       if (this.epoch > m.epoch) this.post({ t: 'reset', epoch: this.epoch });
       else this.epoch = m.epoch;
@@ -115,6 +119,10 @@ export class RemoteSim {
       p.object.quaternion.copy(body.q);
       p.prev.pos.copy(body.p);
       p.prev.quat.copy(body.q);
+    });
+    this.parts.forEach((p, i) => {
+      const x = a.parts?.[i] ?? 0;
+      showPart(p, x + ((b.parts?.[i] ?? 0) - x) * k);
     });
   }
 

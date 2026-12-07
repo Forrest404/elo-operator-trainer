@@ -96,6 +96,25 @@ describe('physics on the Mac, shown on the headset', () => {
     expect(sim.robot.base.translation().z).toBeCloseTo(z0, 2);
   });
 
+  it('a door opened on the Mac swings open on the headset, and reset shuts it', async () => {
+    const { host, sim, run } = await pair();
+    const door = host.parts.find((p) => p.name === 'PART_Back1_Door')!;
+    const view = sim.parts.find((p) => p.name === 'PART_Back1_Door')!;
+    const closed = view.object.quaternion.clone();
+    door.set(1.2);
+    run(0.2);
+    expect(door.q).toBeGreaterThan(1.1);
+    expect(view.object.quaternion.angleTo(closed)).toBeCloseTo(door.q, 2);
+    // the headset's door is where the Mac's door is
+    const mine = new THREE.Vector3();
+    view.object.getWorldPosition(mine);
+    expect(mine.distanceTo(door.pose().pos)).toBeLessThan(1e-3);
+    sim.robot.reset();
+    run(0.2);
+    expect(Math.abs(door.q)).toBeLessThan(0.01);
+    expect(view.object.quaternion.angleTo(closed)).toBeLessThan(0.01);
+  });
+
   it('holds still when the headset stops sending', async () => {
     const { host, run } = await pair();
     run(1, forward());

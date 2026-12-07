@@ -8,6 +8,7 @@ import { buildWorldXml } from '../src/physics/mujoco/buildWorldXml';
 import { MjWorld } from '../src/physics/mujoco/MjWorld';
 import { mjProps } from '../src/physics/mujoco/mjProps';
 import { MjImpactMonitor } from '../src/physics/mujoco/MjImpacts';
+import { closeParts, mjParts, type MjPart } from '../src/physics/mujoco/mjParts';
 import { MjRobot } from '../src/robot/MjRobot';
 import { INPUT_TIMEOUT, type ClientMsg, type ServerMsg, type SimEvent, type StateMsg } from '../src/net/protocol';
 import type { Side } from '../src/robot/ArmIK';
@@ -28,6 +29,7 @@ export class SimHost {
     private w: MjWorld,
     readonly robot: MjRobot,
     readonly props: Prop[],
+    readonly parts: MjPart[],
     readonly impacts: MjImpactMonitor,
   ) {
     impacts.onBump = (speed) => this.events.push({ e: 'bump', speed });
@@ -42,18 +44,20 @@ export class SimHost {
     const w = await MjWorld.create(buildWorldXml(meta, robot.buildXml(meta.spawn, 0)));
     robot.attach(w);
     const props = mjProps(w, meta, kitchen, new THREE.Group());
-    return new SimHost(w, robot, props, new MjImpactMonitor(w, props, robot.colliderHandles()));
+    return new SimHost(w, robot, props, mjParts(w, meta), new MjImpactMonitor(w, props, robot.colliderHandles()));
   }
 
   hello(): ServerMsg {
-    return { t: 'hello', epoch: this.epoch, props: this.props.map((p) => p.name) };
+    return { t: 'hello', epoch: this.epoch, props: this.props.map((p) => p.name), parts: this.parts.map((p) => p.name) };
   }
 
   handle(m: ClientMsg) {
     if (m.t === 'reset') {
       this.epoch = m.epoch;
       this.props.forEach(resetProp);
+      closeParts(this.parts);
       this.robot.reset();
+      this.w.forward();
       this.cmd = zeroCommand();
       this.events.length = 0;
       return;
@@ -123,6 +127,7 @@ export class SimHost {
       base: [p.x, p.y, p.z, q.x, q.y, q.z, q.w],
       vel: [v.x, v.y, v.z, a.x, a.y, a.z],
       props,
+      parts: this.parts.map((p) => p.q),
       blocked: r.blocked,
       engaged: r.engaged,
       reached: r.reached,

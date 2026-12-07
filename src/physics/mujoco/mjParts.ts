@@ -81,6 +81,11 @@ export class MjPart {
   }
 }
 
+/** Shut every door and drawer (stopped). Call w.forward() afterwards. */
+export function closeParts(parts: MjPart[]) {
+  for (const p of parts) p.set(0);
+}
+
 /** Every door and drawer in the model, with their catches installed. */
 export function mjParts(w: MjWorld, meta: SceneMeta): MjPart[] {
   const parts = meta.parts.map((d, i) => new MjPart(w, d, i));

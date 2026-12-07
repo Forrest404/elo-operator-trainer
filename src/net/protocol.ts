@@ -56,6 +56,8 @@ export interface StateMsg {
   /** base linear (0..2) and angular (3..5) velocity, world frame */
   vel: number[];
   props: number[];
+  /** door and drawer openings (rad or m), in the order of the hello's `parts` */
+  parts: number[];
   blocked: Record<'body' | 'lean' | Side | 'base', boolean>;
   engaged: Record<Side, boolean>;
   reached: Record<Side, boolean>;
@@ -63,4 +65,4 @@ export interface StateMsg {
   events: SimEvent[];
 }
 
-export type ServerMsg = StateMsg | { t: 'hello'; epoch: number; props: string[] } | { t: 'busy' };
+export type ServerMsg = StateMsg | { t: 'hello'; epoch: number; props: string[]; parts: string[] } | { t: 'busy' };
