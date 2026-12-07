@@ -23,6 +23,7 @@ export function drawMenu(p: Panel, best: number | null, xr: boolean) {
 export function drawAlign(p: Panel, st: Record<'L' | 'R', { pos: boolean; rot: boolean; dist: number; angle: number }>, xr: boolean) {
   p.begin();
   p.text('Line up your hands', 60, 96, 58, '#fff', 700);
+  if (xr) p.text('↓ look down', 760, 96, 40, ORANGE, 700);
   p.text(xr ? 'Put each controller inside the robot hand and turn it so its' : 'Your virtual hands are lined up automatically.', 62, 150, 32, MUTED);
   if (xr) p.text('red / green / blue arrows match the robot hand’s arrows.', 62, 190, 32, MUTED);
   const row = (label: string, s: { pos: boolean; rot: boolean; dist: number; angle: number }, y: number) => {

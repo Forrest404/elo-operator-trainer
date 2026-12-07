@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
+    "@mujoco/mujoco": "^4.0.1",
     "three": "^0.187.0"
   },
   "devDependencies": {

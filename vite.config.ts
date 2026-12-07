@@ -76,7 +76,12 @@ export default defineConfig(({ command }) => ({
   base: './',
   plugins: [...(command === 'serve' && process.env.NO_SSL !== '1' ? [basicSsl()] : []), offlineCache()],
   server: { port: 5173, host: true },
-  build: { target: 'es2022', chunkSizeWarningLimit: 4000 },
-  optimizeDeps: { exclude: ['@dimforge/rapier3d-compat'] },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 4000,
+    // bench.html: temporary MuJoCo speed check for the Quest (Phase 0)
+    rollupOptions: { input: { main: 'index.html', bench: 'bench.html' } },
+  },
+  optimizeDeps: { exclude: ['@dimforge/rapier3d-compat', '@mujoco/mujoco'] },
   test: { environment: 'node', testTimeout: 30000 },
 }));

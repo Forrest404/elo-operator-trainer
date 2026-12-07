@@ -22,6 +22,8 @@ export class Panel {
   readonly tex: THREE.CanvasTexture;
   buttons: Button[] = [];
   hover: string | null = null;
+  /** Where the last ray hit the panel (for the pointer's cursor dot). */
+  lastHit: { distance: number; point: THREE.Vector3 } | null = null;
 
   constructor(readonly px: number, readonly py: number, widthM: number) {
     this.canvas = document.createElement('canvas');
@@ -31,9 +33,10 @@ export class Panel {
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;
     this.tex.anisotropy = 4;
-    const mat = new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthWrite: false, toneMapped: false });
+    // UI is always drawn on top of the scenery (a lamp or cabinet in front never hides it)
+    const mat = new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthWrite: false, depthTest: false, toneMapped: false });
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(widthM, (widthM * py) / px), mat);
-    this.mesh.renderOrder = 10;
+    this.mesh.renderOrder = 1000;
   }
 
   begin(alpha = 0.88) {
@@ -86,6 +89,7 @@ export class Panel {
   hit(ray: THREE.Raycaster): string | null {
     if (!this.mesh.visible) return (this.hover = null);
     const h = ray.intersectObject(this.mesh, false)[0];
+    this.lastHit = h ? { distance: h.distance, point: h.point.clone() } : null;
     let id: string | null = null;
     if (h?.uv) {
       const x = h.uv.x * this.px;

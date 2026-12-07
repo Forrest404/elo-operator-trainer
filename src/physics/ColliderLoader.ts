@@ -1,14 +1,32 @@
 import * as THREE from 'three';
 import { RAPIER, PROP_GROUPS, WORLD_GROUPS } from './Physics';
 
+type V3 = { x: number; y: number; z: number };
+type Q4 = { x: number; y: number; z: number; w: number };
+/** The physics-body methods the app uses (both Rapier and MuJoCo bodies provide them). */
+export interface PropBody {
+  translation(): V3;
+  rotation(): Q4;
+  linvel(): V3;
+  angvel(): V3;
+  mass(): number;
+  setTranslation(p: V3, wake: boolean): void;
+  setRotation(q: Q4, wake: boolean): void;
+  setLinvel(v: V3, wake: boolean): void;
+  setAngvel(v: V3, wake: boolean): void;
+}
+
 /** A dynamic prop: its render object, rigid body and metadata from Blender. */
 export interface Prop {
   name: string;
   label: string;
   kind: 'trash' | 'dish' | 'item' | 'furniture';
   object: THREE.Object3D;
-  body: RAPIER.RigidBody;
+  body: PropBody;
+  /** Rapier colliders (empty under MuJoCo) */
   colliders: RAPIER.Collider[];
+  /** MuJoCo geom ids (empty under Rapier) */
+  geoms?: number[];
   mass: number;
   start: { pos: THREE.Vector3; quat: THREE.Quaternion };
   prev: { pos: THREE.Vector3; quat: THREE.Quaternion };

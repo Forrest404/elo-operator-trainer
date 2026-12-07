@@ -336,7 +336,11 @@ uv_cube(o, 2.0)
 box('Island_Kick', (1.92, 0.76, 0.1), (icx, icy, 0.05), M['kick'], K)
 o = box('Island_Top', (2.06, 0.92, 0.04), (icx, icy, 0.88), M['quartz'], K, bevel=0.004)
 uv_cube(o, 1.0)
-col_box('Island', (icx, icy, 0.45), (2.06, 0.92, 0.9), friction=FRICTION['quartz'])
+# collision matches what you see: the worktop overhangs the oak body by 4 cm and the toe-kick is
+# recessed, so the robot's base can get as close as the body face (not stop at the worktop edge)
+col_box('Island_Top', (icx, icy, 0.88), (2.06, 0.92, 0.04), friction=FRICTION['quartz'])
+col_box('Island_Body', (icx, icy, 0.48), (2.0, 0.84, 0.76), friction=FRICTION['wood'])
+col_box('Island_Kick', (icx, icy, 0.05), (1.92, 0.76, 0.1))
 # pendants over the island
 for i, x in enumerate((-0.5, 0.5)):
     cyl(f'Pendant_Cord_{i}', 0.003, 1.1, (x, icy, H - 0.55), M['black_plastic'], K, verts=8)

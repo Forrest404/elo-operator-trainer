@@ -36,16 +36,19 @@ export function createWorld() {
  */
 export class FixedStepper {
   private acc = 0;
-  readonly dt = 1 / PHYSICS.hz;
+  readonly dt: number;
+  constructor(hz = PHYSICS.hz, private maxSubsteps = PHYSICS.maxSubsteps) {
+    this.dt = 1 / hz;
+  }
   advance(frameDt: number, substep: (dt: number) => void) {
     this.acc += Math.min(frameDt, 0.1);
     let n = 0;
-    while (this.acc >= this.dt && n < PHYSICS.maxSubsteps) {
+    while (this.acc >= this.dt && n < this.maxSubsteps) {
       substep(this.dt);
       this.acc -= this.dt;
       n++;
     }
-    if (n === PHYSICS.maxSubsteps) this.acc = Math.min(this.acc, this.dt);
+    if (n === this.maxSubsteps) this.acc = Math.min(this.acc, this.dt);
     return this.acc / this.dt;
   }
 }

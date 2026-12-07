@@ -87,6 +87,71 @@ export const PHYSICS = {
 };
 
 /**
+ * MuJoCo (robotics-grade engine) settings. Contacts are "soft": `solref` = [time constant (s),
+ * damping ratio] sets how stiff a contact is, `solimp` how hard it pushes back as it deepens.
+ * Friction is [sliding, twisting, rolling]; `condim` 3 = sliding only, 4 = + twisting, 6 = + rolling.
+ */
+export const MUJOCO = {
+  /** physics rate (Hz). 500 Hz = 2 ms steps: stiff enough for crisp grasps. */
+  hz: 500,
+  /** most steps per rendered frame before we let the sim slow down instead of spiralling */
+  maxSubsteps: 12,
+  /** extra friction-only passes after each step: stops held items creeping out of the claw */
+  noslipIterations: 3,
+  /** friction vs. normal-force weighting; >1 makes friction stiffer (recommended for grasping) */
+  impratio: 10,
+  /** hard surfaces (worktops, cabinets, walls, floor) */
+  hard: { solref: [0.004, 1], solimp: [0.95, 0.99, 0.001], torsion: 0.005, roll: 0.0001 },
+  /** loose items */
+  prop: { solref: [0.004, 1], solimp: [0.95, 0.99, 0.001], torsion: 0.005, roll: 0.0002, margin: 0.001 },
+  /** rubber claw pads: a little softer and grippier (dry rubber on metal/ceramic ~0.8); their friction wins over the item's */
+  pad: { friction: 0.8, solref: [0.006, 1], solimp: [0.9, 0.97, 0.002], torsion: 0.02, roll: 0.001 },
+};
+
+/**
+ * The robot as a physical machine (MuJoCo). PLACEHOLDER values sized from typical servos and the
+ * model's proportions -- replace with the real robot's specs when available.
+ *  - kp: servo stiffness (N·m/rad or N/m), force: motor torque/force limit (N·m or N),
+ *  - armature: reflected rotor inertia of the gearbox (kg·m² or kg),
+ *  - damping: viscous gear drag, frictionloss: gearbox static friction (N·m or N).
+ */
+export const ROBOT_DYNAMICS = {
+  masses: {
+    baseShell: 30, baseColumn: 3, wheel: 1, mast: 3, torso: 6, torsoCore: 2, head: 1.5,
+    shoulderDisc: 0.8, upperArm: 1.4, forearm: 1.0, wristLink: 0.15, palm: 0.5,
+  },
+  motors: {
+    shaft: { kp: 30000, force: 400, armature: 2, damping: 60, frictionloss: 20 },
+    hip: { kp: 900, force: 150, armature: 0.5, damping: 6, frictionloss: 2 },
+    head: { kp: 40, force: 6, armature: 0.01, damping: 0.3, frictionloss: 0.05 },
+    shoulder: { kp: 700, force: 35, armature: 0.08, damping: 1.2, frictionloss: 0.4 },
+    elbow: { kp: 450, force: 20, armature: 0.05, damping: 0.8, frictionloss: 0.25 },
+    wrist: { kp: 90, force: 6, armature: 0.01, damping: 0.15, frictionloss: 0.05 },
+    /** jaw stiffness and squeeze force come from ROBOT.gripper (stiffness, maxForce) */
+    jaw: { armature: 0.05, damping: 2, frictionloss: 0.5 },
+  },
+  /**
+   * How far a servo's set-point may run ahead of where the joint really is (rad, or m for the
+   * shaft). A motor pressed against something stalls at full torque instead of winding up, so
+   * freeing it never makes the arm jump.
+   */
+  lead: { arm: 0.06, hip: 0.04, shaft: 0.01, head: 0.1 },
+  /**
+   * ...and while that part is pressing on something: contact detection, like robots that work
+   * around people. The motor keeps a gentle touch (~kp x this) instead of shoving with full torque,
+   * so the robot never tips itself over leaning into a cabinet or crushes what its hand rests on.
+   */
+  touchLead: { arm: 0.015, hip: 0.006 },
+  /** rubber wheel grip on the floor (traction limit = mu x load on the wheels) */
+  wheelMu: 0.8,
+  /** base velocity loop: how quickly the wheel motors correct speed errors (s) */
+  driveTau: 0.08,
+  /** most push the four wheel motors together can give (N) and most turning torque (N·m) */
+  driveForce: 120,
+  driveTorque: 35,
+};
+
+/**
  * "Put it back": if an arm is stuck on something, or the operator's hand gets too far from it,
  * the arm stops and waits. It never races to catch up. It resumes when the operator puts their
  * hand back on the robot's hand.
@@ -95,7 +160,7 @@ export const CLUTCH = {
   /** Pause when the arm is blocked and the hand target is this far (m) from the robot's hand. */
   blockedDist: 0.1,
   /** ...for at least this long (s), so brushing a surface for a moment doesn't pause it. */
-  stuckTime: 0.3,
+  stuckTime: 0.6,
   /** Pause whenever the hand target is this far (m) from the robot's hand. */
   maxDist: 0.5,
   /** Resume when the hand is back within this distance (m) and angle (rad) of the robot's hand. */

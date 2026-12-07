@@ -27,8 +27,8 @@ function kitchenWorld() {
   return { world, ...k };
 }
 
-const pos = (b: RAPIER.RigidBody) => new THREE.Vector3().copy(b.translation() as THREE.Vector3);
-const speed = (b: RAPIER.RigidBody) => new THREE.Vector3().copy(b.linvel() as THREE.Vector3).length();
+const pos = (b: { translation(): { x: number; y: number; z: number } }) => new THREE.Vector3().copy(b.translation() as THREE.Vector3);
+const speed = (b: { linvel(): { x: number; y: number; z: number } }) => new THREE.Vector3().copy(b.linvel() as THREE.Vector3).length();
 
 function addCan(world: RAPIER.World, p: THREE.Vector3, mass: number) {
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setCcdEnabled(true));
@@ -41,7 +41,7 @@ describe('kitchen physics (real kitchen.glb)', () => {
     const { world, props, zones } = kitchenWorld();
     expect(props.length).toBeGreaterThanOrEqual(14);
     expect(zones.map((z) => z.name).sort()).toEqual(['Bin', 'Rack', 'Sink']);
-    expect(world.colliders.len()).toBe(122); // every COL_* empty authored in Blender
+    expect(world.colliders.len()).toBe(124); // every COL_* empty authored in Blender
     const mug = props.find((p) => p.label === 'Mug')!;
     expect(mug.body.mass()).toBeCloseTo(0.3, 3);
   });
@@ -234,6 +234,98 @@ describe('robot physics (real robot.glb)', () => {
     expect(robot.hits(ALL)).toBe(false);
   });
 
+  it('leaning forward while a hand rests on the table: the hip still leans, and the hand stays on the table, not in it', () => {
+    const { world, robot } = setup();
+    robot.state.arm.R = sidedAngles(ROBOT.restArm, 'R');
+    robot.state.arm.L = sidedAngles(ROBOT.restArm, 'L');
+    fixedBox(world, [0, 0.73, -0.75], [0.6, 0.02, 0.5]); // table top 0.75 m, front edge 25 cm ahead
+    run(world, robot, 0.3);
+    robot.root.updateMatrixWorld(true);
+    const C = robot.carriageMatrix().invert();
+    robot.targets.wristPos.R = new THREE.Vector3(0.27, 0.7, -0.4).applyMatrix4(C); // pressed down onto the table
+    robot.targets.wristQuat.R = robot.geo.wristRestQuat.R.clone();
+    run(world, robot, 2.0);
+    let worst = 0;
+    robot.targets.hip = 0.45; // ~26 degrees
+    for (let i = 0; i < 3 * 120; i++) {
+      run(world, robot, 1 / 120);
+      worst = Math.max(worst, robot.depth(ALL));
+    }
+    expect(robot.state.hip).toBeGreaterThan(0.35);
+    const wrist = robot.j.JNT_WristYaw_R.getWorldPosition(new THREE.Vector3());
+    expect(wrist.y, 'the hand stays on the table top').toBeLessThan(0.84);
+    expect(worst, 'nothing may sink into the table while leaning').toBeLessThan(0.006);
+  });
+
+  it('with a claw pressed against a cabinet side, driving or turning into it never pushes the claw in', () => {
+    for (const cmd of [{ turn: -1 }, { turn: 1 }, { forward: 1 }, { forward: 0.4, strafe: 0.6, turn: -0.6 }]) {
+      const { world, robot } = setup();
+      robot.state.arm.R = sidedAngles(ROBOT.restArm, 'R');
+      robot.state.arm.L = sidedAngles(ROBOT.restArm, 'L');
+      fixedBox(world, [0.45, 0.9, -0.85], [0.2, 0.3, 0.2]); // a tall cabinet in front of the right hand only, face at z = -0.65
+      run(world, robot, 0.3);
+      robot.root.updateMatrixWorld(true);
+      const C = robot.carriageMatrix().invert();
+      robot.targets.wristPos.R = new THREE.Vector3(0.3, 0.95, -0.75).applyMatrix4(C); // reaching through the cabinet face
+      robot.targets.wristQuat.R = robot.geo.wristRestQuat.R.clone();
+      run(world, robot, 1.5);
+      let worst = 0;
+      for (let i = 0; i < 3 * 120; i++) {
+        run(world, robot, 1 / 120, { ...zeroCommand(), ...cmd });
+        worst = Math.max(worst, robot.depth(ALL));
+      }
+      expect(worst, `command ${JSON.stringify(cmd)}`).toBeLessThan(0.0025);
+    }
+  });
+
+  it('items gripped by the claw stay in it while the arm lifts and carries them (none fly off)', () => {
+    for (const label of ['Soda can', 'Apple', 'Mug', 'Paper ball', 'Glass']) {
+      const world = createWorld();
+      const k = loadPhysicsFromScene(world, kitchen.clone(true), new THREE.Group());
+      const robot = new Robot(robotModel.clone(true));
+      robot.buildPhysics(world, new THREE.Vector3(-0.6, 0, 1.75));
+      const prop = k.props.find((p) => p.label === label)!;
+      let grip = 0;
+      let vmax = 0;
+      const go = (s: number, watch = false) => {
+        for (let i = 0; i < s * 120; i++) {
+          robot.grip = { L: 0, R: grip };
+          robot.preStep(zeroCommand(), 1 / 120);
+          world.step();
+          robot.postStep();
+          if (watch) vmax = Math.max(vmax, speed(prop.body));
+        }
+      };
+      go(0.3);
+      // how high the item's centre sits when it rests on a surface
+      prop.body.setTranslation({ x: 0.3, y: 0.3, z: 1.6 }, true);
+      prop.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+      for (let i = 0; i < 240; i++) world.step();
+      const h = prop.body.translation().y;
+      // a small stand under the open claw, the item centred between the jaws
+      robot.root.updateMatrixWorld(true);
+      const tcp = robot.j.TCP_R.getWorldPosition(new THREE.Vector3());
+      fixedBox(world, [tcp.x, tcp.y - h - 0.02, tcp.z - 0.02], [0.12, 0.02, 0.12]);
+      prop.body.setTranslation({ x: tcp.x, y: tcp.y + 0.002, z: tcp.z }, true);
+      prop.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+      prop.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      prop.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      go(1.0);
+      grip = 1;
+      go(1.0);
+      const w = robot.wristInCarriage('R');
+      robot.targets.wristPos.R = w.pos.clone().add(new THREE.Vector3(0, 0.2, 0)); // lift 20 cm
+      robot.targets.wristQuat.R = w.quat.clone();
+      go(2.5, true);
+      robot.targets.wristPos.R = robot.targets.wristPos.R.clone().add(new THREE.Vector3(-0.15, 0, 0.1)); // carry it
+      go(2.5, true);
+      robot.root.updateMatrixWorld(true);
+      const held = robot.j.TCP_R.getWorldPosition(new THREE.Vector3()).distanceTo(pos(prop.body));
+      expect(vmax, `${label} was flung`).toBeLessThan(0.8);
+      expect(held, `${label} is no longer in the claw`).toBeLessThan(0.05);
+    }
+  });
+
   it('arm joints never move faster than their motors allow, even when the target jumps', () => {
     const { world, robot } = setup();
     robot.state.arm.R = sidedAngles(ROBOT.restArm, 'R');
@@ -324,7 +416,7 @@ describe('robot physics (real robot.glb)', () => {
     let minDepthFree = true;
     for (let i = 0; i < 8; i++) {
       run(world, robot, 0.5);
-      if (robot.depth(new Set(['L', 'R'] as const), true) > 0.005) minDepthFree = false;
+      if (robot.clawOverlap() > 0.004) minDepthFree = false;
       expect(tcp('R').x, 'claws crossed through each other').toBeGreaterThan(tcp('L').x);
     }
     expect(robot.clawGap(), 'claws did not touch').toBeLessThan(0.005);
@@ -365,7 +457,24 @@ describe('robot physics (real robot.glb)', () => {
     }
     void tcp;
     expect(robot.clawGap(), 'claws did not touch').toBeLessThan(0.005);
-    expect(robot.depth(new Set(['L', 'R'] as const), true)).toBeLessThan(0.005);
+    expect(robot.clawOverlap(), 'claws pushed into each other').toBeLessThan(0.004);
+  });
+
+  it('a natural reach forward and inward (to a glass in front of the robot) gets there without pausing', () => {
+    const { world, robot } = setup();
+    robot.state.arm.R = sidedAngles(ROBOT.restArm, 'R');
+    robot.state.arm.L = sidedAngles(ROBOT.restArm, 'L');
+    run(world, robot, 0.25);
+    robot.targets.wristQuat.L = robot.geo.wristRestQuat.L.clone();
+    const start = robot.wristInCarriage('L').pos.clone();
+    const goal = new THREE.Vector3(-0.106, 0.335, -0.484); // where the playtest's glass was
+    for (let i = 0; i < 60; i++) {
+      robot.targets.wristPos.L = start.clone().lerp(goal, (i + 1) / 60); // ~0.5 m/s, like a person
+      run(world, robot, 1 / 120);
+    }
+    run(world, robot, 2.0);
+    expect(robot.engaged.L, 'arm paused during a normal reach').toBe(true);
+    expect(robot.wristInCarriage('L').pos.distanceTo(goal)).toBeLessThan(0.06);
   });
 });
 

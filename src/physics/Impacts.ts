@@ -49,7 +49,9 @@ export class ImpactMonitor {
         if (this.robotBase.has(a)) {
           const col = this.world.getCollider(b);
           const parent = col?.parent();
-          if (parent && parent.handle === this.fixedBody.handle && this.baseSpeed > PHYSICS.bumpSpeed && this.time - this.lastBump > 1) {
+          // the floor is not "furniture": the base gliding over it must never count as a collision
+          const isFloor = !!col && col.translation().y < 0;
+          if (parent && parent.handle === this.fixedBody.handle && !isFloor && this.baseSpeed > PHYSICS.bumpSpeed && this.time - this.lastBump > 1) {
             this.lastBump = this.time;
             this.onBump(this.baseSpeed);
           }

@@ -7,6 +7,12 @@ import { initRapier, createWorld, FixedStepper } from './physics/Physics';
 import { loadPhysicsFromScene, resetProp, type Prop } from './physics/ColliderLoader';
 import { ImpactMonitor } from './physics/Impacts';
 import { Robot } from './robot/Robot';
+import { MjRobot } from './robot/MjRobot';
+import { readSceneMeta } from './physics/sceneMeta';
+import { buildWorldXml } from './physics/mujoco/buildWorldXml';
+import { MjWorld } from './physics/mujoco/MjWorld';
+import { mjProps } from './physics/mujoco/mjProps';
+import { MjImpactMonitor } from './physics/mujoco/MjImpacts';
 import type { Side } from './robot/ArmIK';
 import { XRInput } from './input/XRInput';
 import { DesktopInput, DESKTOP_HELP } from './input/DesktopInput';
@@ -17,7 +23,7 @@ import { firstPersonCorrection, blendRigid, ease } from './app/ViewRig';
 import { CleanupTask, type TaskItem } from './task/CleanupTask';
 import { Panel } from './ui/Panel';
 import { drawMenu, drawAlign, drawHud, drawResults } from './ui/Screens';
-import { ROBOT, OPERATOR } from './config';
+import { ROBOT, OPERATOR, MUJOCO } from './config';
 import { mergeStatic, mergeRigid } from './render/merge';
 import { makeAxes, makeHandMarker } from './ui/Gizmo';
 
@@ -70,8 +76,10 @@ async function main() {
   }
 
   // ------------------------------------------------------------------ assets + physics
+  // physics engine: MuJoCo (robotics-grade, ?physics=mujoco) or Rapier (default, until the switch-over)
+  const ENGINE: 'mujoco' | 'rapier' = new URLSearchParams(location.search).get('physics') === 'mujoco' ? 'mujoco' : 'rapier';
   setLoading('Loading physics…');
-  await initRapier();
+  if (ENGINE === 'rapier') await initRapier();
   setLoading('Loading kitchen and robot…');
   const loader = new GLTFLoader();
   const [kitchenGltf, robotGltf] = await Promise.all([loader.loadAsync('assets/kitchen.glb'), loader.loadAsync('assets/robot.glb')]);
@@ -88,8 +96,40 @@ async function main() {
   const propRoot = new THREE.Group();
   scene.add(propRoot);
 
-  const world = createWorld();
-  const { fixed, props, zones, spawn } = loadPhysicsFromScene(world, kitchen, propRoot);
+  let props: Prop[];
+  let zones: ReturnType<typeof readSceneMeta>['zones'];
+  let robot: Robot;
+  let impacts: { sample(baseSpeed: number, dt: number): void; drain(): void; onBreak: (p: Prop, v: number) => void; onBump: (v: number) => void };
+  let stepWorld: () => void;
+  let stepper: FixedStepper;
+  if (ENGINE === 'mujoco') {
+    const meta = readSceneMeta(kitchen);
+    const r = new MjRobot(robotGltf.scene);
+    setLoading('Building the MuJoCo world…');
+    const w = await MjWorld.create(buildWorldXml(meta, r.buildXml(meta.spawn, 0)));
+    r.attach(w);
+    props = mjProps(w, meta, kitchen, propRoot);
+    zones = meta.zones;
+    robot = r;
+    const mon = new MjImpactMonitor(w, props, r.colliderHandles());
+    impacts = mon;
+    stepWorld = () => w.step();
+    stepper = new FixedStepper(MUJOCO.hz, MUJOCO.maxSubsteps);
+    (window as any).mj = w;
+    console.info(`physics: MuJoCo ${MUJOCO.hz} Hz, ${w.model.nbody} bodies, ${w.model.ngeom} shapes`);
+  } else {
+    const world = createWorld();
+    const loaded = loadPhysicsFromScene(world, kitchen, propRoot);
+    props = loaded.props;
+    zones = loaded.zones;
+    robot = new Robot(robotGltf.scene);
+    robot.buildPhysics(world, loaded.spawn, 0);
+    const mon = new ImpactMonitor(world, props, robot.colliderHandles(), loaded.fixed);
+    impacts = mon;
+    stepWorld = () => world.step(mon.events);
+    stepper = new FixedStepper();
+    (window as any).world = world;
+  }
   // props are now out of the kitchen tree: bake the static room into one mesh per material
   const staticRoot = new THREE.Group();
   scene.add(staticRoot);
@@ -98,11 +138,7 @@ async function main() {
   props.forEach((p) => p.object.traverse((o) => ((o as THREE.Mesh).isMesh ? ((o.castShadow = true), (o.receiveShadow = true)) : 0)));
   props.forEach((p) => mergeRigid(p.object, () => false)); // e.g. a chair: 8 meshes -> 3
 
-  const robot = new Robot(robotGltf.scene);
   scene.add(robotGltf.scene);
-  robot.buildPhysics(world, spawn, 0);
-  const impacts = new ImpactMonitor(world, props, robot.colliderHandles(), fixed);
-  const stepper = new FixedStepper();
 
   // ------------------------------------------------------------------ operator + UI
   const xrInput = new XRInput(renderer, rig, camera);
@@ -130,7 +166,7 @@ async function main() {
   anchor.matrixAutoUpdate = false;
   scene.add(anchor);
   const eye = robot.geo.eyeRest;
-  const menu = new Panel(1024, 640, 1.0);
+  const menu = new Panel(1024, 640, 1.5); // big enough to read easily from the chase camera
   const align = new Panel(1024, 520, 0.9);
   const results = new Panel(1024, 600, 0.95);
   const hud = new Panel(520, 440, 0.16);
@@ -138,8 +174,9 @@ async function main() {
     p.mesh.position.set(0, eye.y - 0.1, eye.z - 1.15);
     anchor.add(p.mesh);
   }
-  align.mesh.position.y += 0.25;
-  menu.mesh.position.set(0, eye.y + 0.3, eye.z - 1.35); // above the robot's head, seen from the chase camera
+  align.mesh.position.y -= 0.05; // low enough that the panel and the hands below it are in view together
+  align.mesh.position.z += 0.2;
+  menu.mesh.position.set(0, eye.y + 0.45, eye.z - 1.45); // above the robot's head, seen from the chase camera
 
   // The robot's own head is hidden from its own eye camera (layer 3), so first person never sees
   // the inside of the drum or yoke. Shadows still include it.
@@ -209,11 +246,29 @@ async function main() {
     reachMarks[s] = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12), new THREE.MeshBasicMaterial({ color: '#ff3b30', transparent: true, opacity: 0.7 }));
     anchor.add(reachMarks[s]);
   }
+  // grip point: a small dot between the jaw tips, where an item ends up when the claw closes.
+  // Drawn on top so it helps aim even when the claw is half inside a bowl or behind a rim.
+  const gripDots = SIDES.map((s) => {
+    const dot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.006, 12, 8),
+      new THREE.MeshBasicMaterial({ color: '#00e0ff', transparent: true, opacity: 0.85, depthTest: false, depthWrite: false }),
+    );
+    dot.renderOrder = 999;
+    robot.j[`TCP_${s}`].add(dot);
+    return dot;
+  });
+  let leanBlockedFor = 0;
+  let leanHintAt = -10;
+  let driveBlockedFor = 0;
+  let driveHintAt = -10;
   // pointer ray for menus (XR)
-  const rayLine = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -3)]),
-    new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.6 }),
-  );
+  // a visible beam (not a 1 px line) that stops where it hits the menu, with a cursor dot there
+  const rayLine = new THREE.Group();
+  const beamGeo = new THREE.CylinderGeometry(0.0025, 0.0025, 1, 8).rotateX(Math.PI / 2).translate(0, 0, -0.5);
+  const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false }));
+  const cursor = new THREE.Mesh(new THREE.SphereGeometry(0.02, 16, 12), new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false }));
+  cursor.renderOrder = 1001;
+  rayLine.add(beam, cursor);
   // comfort vignette (darkens the edge of vision while the robot drives or turns)
   const vignette = makeVignette();
   camera.add(vignette);
@@ -325,7 +380,7 @@ async function main() {
   const chaseM = new THREE.Matrix4();
   let cmd = zeroCommand();
   let fpsAcc = 0, fpsN = 0;
-  (window as any).sim = { robot, props, world, renderer, get state() { return state; }, get task() { return task; }, zones, calib, desktop, fps: 0 };
+  (window as any).sim = { robot, props, engine: ENGINE, world: (window as any).mj ?? (window as any).world, renderer, get state() { return state; }, get task() { return task; }, zones, calib, desktop, fps: 0 };
 
   renderer.setAnimationLoop(() => {
     timer.update();
@@ -377,7 +432,7 @@ async function main() {
     for (const s of SIDES) {
       if (state === 'align' && xr && alignedEach[s] && !wasAligned[s]) xrInput.pulse(HAND[s], 0.5, 80); // "locked in"
       wasAligned[s] = alignedEach[s];
-      handMarkers[s].visible = state === 'align';
+      handMarkers[s].visible = state === 'align' || (state === 'menu' && xr);
       handMarkers[s].position.copy(input[HAND[s]].pos);
       handMarkers[s].quaternion.copy(input[HAND[s]].quat);
     }
@@ -394,6 +449,11 @@ async function main() {
         const id = activePanel.hit(raycaster);
         if (id === 'start' && edges.pressed.rt) startClicked = true;
         if (rayLine.parent !== r) r.add(rayLine);
+        const len = activePanel.lastHit?.distance ?? 2;
+        beam.scale.set(1, 1, len);
+        cursor.visible = !!activePanel.lastHit;
+        cursor.position.set(0, 0, -len);
+        (cursor.material as THREE.MeshBasicMaterial).color.set(id ? '#F0561C' : '#ffffff');
       } else if (pendingClick) {
         raycaster.setFromCamera(pendingClick, camera);
         if (activePanel.hit(raycaster) === 'start') startClicked = true;
@@ -471,7 +531,7 @@ async function main() {
       }
       robot.preStep(cmd, h);
       impacts.sample(robot.speed, h);
-      world.step(impacts.events);
+      stepWorld();
       impacts.drain();
       robot.postStep();
     });
@@ -534,6 +594,21 @@ async function main() {
     align.mesh.visible = state === 'align';
     results.mesh.visible = state === 'run' && task.finished;
     hud.mesh.visible = state === 'run';
+    for (const d of gripDots) d.visible = state === 'run' || state === 'align';
+    // tell the operator why leaning does nothing (instead of it silently not working)
+    const leanShort = robot.targets.hip - robot.state.hip > 0.08;
+    leanBlockedFor = state === 'run' && robot.blocked.lean && leanShort ? leanBlockedFor + dt : 0;
+    if (leanBlockedFor > 0.5 && timer.getElapsed() - leanHintAt > 5) {
+      leanHintAt = timer.getElapsed();
+      say('Lean blocked: the torso or an arm is touching something');
+    }
+    const driving = Math.abs(cmd.forward) + Math.abs(cmd.strafe) + Math.abs(cmd.turn) > 0.3;
+    driveBlockedFor = state === 'run' && robot.blocked.base && driving ? driveBlockedFor + dt : 0;
+    if (driveBlockedFor > 0.7 && timer.getElapsed() - driveHintAt > 6) {
+      driveHintAt = timer.getElapsed();
+      const armTouching = robot.depth(new Set(['L', 'R'])) > 0;
+      say(armTouching ? 'Can\'t drive that way: an arm is touching something. Lift it or back up' : 'Can\'t drive that way: something is in the way');
+    }
     for (const s of SIDES) {
       ghosts[s].visible = state === 'align';
       ghosts[s].traverse((o) => {
@@ -573,10 +648,12 @@ async function main() {
     const grip = xrInput.grips.left;
     if (xr && grip) {
       if (hud.mesh.parent !== grip) {
+        // beside the outer side of the left wrist, tilted toward the eyes, so it never covers the
+        // robot's claw (which extends forward from the controller in first person)
         grip.add(hud.mesh);
-        hud.mesh.position.set(0, 0.07, 0.03);
-        hud.mesh.rotation.set(-1.0, 0, 0);
-        hud.mesh.scale.setScalar(1);
+        hud.mesh.position.set(-0.085, 0.045, 0.06);
+        hud.mesh.rotation.set(-0.7, 0.55, 0.15);
+        hud.mesh.scale.setScalar(0.85);
       }
     } else if (hud.mesh.parent !== camera) {
       camera.add(hud.mesh);

@@ -24,7 +24,7 @@ export interface JointState {
   jaw: Record<Side, number>;
 }
 
-const restArm = (side: Side): ArmAngles => sidedAngles(ROBOT.restArm, side, { ...ROBOT.restArm });
+export const restArm = (side: Side): ArmAngles => sidedAngles(ROBOT.restArm, side, { ...ROBOT.restArm });
 
 /** Targets requested by the operator; the robot moves toward them at joint speed limits. */
 export interface RobotTargets {
@@ -64,7 +64,7 @@ interface Finger {
 export class Robot {
   readonly root: THREE.Object3D;
   readonly j: Record<string, THREE.Object3D> = {};
-  private rest = new Map<THREE.Object3D, { pos: THREE.Vector3; quat: THREE.Quaternion }>();
+  protected rest = new Map<THREE.Object3D, { pos: THREE.Vector3; quat: THREE.Quaternion }>();
   readonly state: JointState = {
     shaft: ROBOT.shaft.rest,
     hip: 0,
@@ -100,31 +100,35 @@ export class Robot {
   base!: RAPIER.RigidBody;
   private links: KinLink[] = [];
   private fingers: Finger[] = [];
+  /** Per-jaw opening read back from physics (m). */
+  protected fingerOpen = new Map<THREE.Object3D, number>();
   private palms: Record<Side, KinLink> = {} as any;
-  private wheelSpin = 0;
+  protected wheelSpin = 0;
   grip: Record<Side, number> = { L: 0, R: 0 };
   readonly reached: Record<Side, boolean> = { L: true, R: true };
   /** Arm follows the operator's hand only while engaged; paused arms wait to be "picked back up". */
   readonly engaged: Record<Side, boolean> = { L: true, R: true };
   /** Cartesian hand command per arm (carriage frame), advanced toward the operator's hand each step. */
-  private cmd: Record<Side, { pos: THREE.Vector3; quat: THREE.Quaternion } | null> = { L: null, R: null };
-  private blockedTime: Record<Side, number> = { L: 0, R: 0 };
-  private lastWrist: Record<Side, THREE.Vector3> = { L: new THREE.Vector3(), R: new THREE.Vector3() };
-  private lastWristQ: Record<Side, THREE.Quaternion> = { L: new THREE.Quaternion(), R: new THREE.Quaternion() };
+  protected cmd: Record<Side, { pos: THREE.Vector3; quat: THREE.Quaternion } | null> = { L: null, R: null };
+  protected blockedTime: Record<Side, number> = { L: 0, R: 0 };
+  protected bestErr: Record<Side, number> = { L: Infinity, R: Infinity };
+  protected lastTarget: Record<Side, THREE.Vector3> = { L: new THREE.Vector3(1e9, 0, 0), R: new THREE.Vector3(1e9, 0, 0) };
+  protected lastWrist: Record<Side, THREE.Vector3> = { L: new THREE.Vector3(), R: new THREE.Vector3() };
+  protected lastWristQ: Record<Side, THREE.Quaternion> = { L: new THREE.Quaternion(), R: new THREE.Quaternion() };
   /** Commanded jaw opening per side (servo set-point, motor-profiled). */
   readonly jawCmd: Record<Side, Axis> = { L: { pos: ROBOT.gripper.travel, vel: 0 }, R: { pos: ROBOT.gripper.travel, vel: 0 } };
   onArmPaused: (side: Side, why: 'stuck' | 'too far') => void = () => {};
   onArmResumed: (side: Side) => void = () => {};
   /** Joint velocities (motor state). */
   readonly vel = { shaft: 0, hip: 0, pan: 0, tilt: 0, arm: { L: zeroArm(), R: zeroArm() } as Record<Side, ArmAngles> };
-  private spawn = { pos: new THREE.Vector3(), yaw: 0 };
+  protected spawn = { pos: new THREE.Vector3(), yaw: 0 };
   private world!: RAPIER.World;
   /** Collision probes: link shapes tested against the fixed kitchen before each motion. */
   private probes: Probe[] = [];
   /** Per arm: robot bodies that arm must not pass through (own torso/head/column/base, the other arm). */
   private selfObstacles: Record<Side, Probe[]> = { L: [], R: [] };
   /** True while that part of the robot is pressed against fixed geometry (for haptics/UI). */
-  readonly blocked: Record<'body' | Side | 'base', boolean> = { body: false, L: false, R: false, base: false };
+  readonly blocked: Record<'body' | 'lean' | Side | 'base', boolean> = { body: false, lean: false, L: false, R: false, base: false };
 
   constructor(model: THREE.Object3D) {
     this.root = model.getObjectByName('ROBOT_Root') ?? model;
@@ -203,7 +207,9 @@ export class Robot {
       this.setRot(`JNT_WristYaw_${side}`, Z, a.wristYaw);
       for (const [f, dir] of [['A', -1], ['B', 1]] as const) {
         const n = this.j[`JNT_Finger${f}_${side}`];
-        n.position.copy(this.rest.get(n)!.pos).addScaledVector(Z, dir * s.jaw[side]);
+        // each jaw is drawn (and collision-probed) where its own physics body is: when one jaw is
+        // held back by a counter and the other isn't, they're not at the same opening
+        n.position.copy(this.rest.get(n)!.pos).addScaledVector(Z, dir * (this.fingerOpen.get(n) ?? s.jaw[side]));
       }
     }
     for (let i = 0; i < 4; i++) {
@@ -332,6 +338,7 @@ export class Robot {
 
   /** Put the robot back at its spawn point in its rest pose. */
   reset() {
+    this.fingerOpen.clear();
     const q = new THREE.Quaternion().setFromAxisAngle(Y, this.spawn.yaw);
     this.base.setTranslation({ x: this.spawn.pos.x, y: 0, z: this.spawn.pos.z }, true);
     this.base.setRotation(q, true);
@@ -368,10 +375,10 @@ export class Robot {
     }
   }
 
-  private _basePos = new THREE.Vector3();
-  private _baseQuat = new THREE.Quaternion();
-  private _prevBasePos = new THREE.Vector3();
-  private _prevBaseQuat = new THREE.Quaternion();
+  protected _basePos = new THREE.Vector3();
+  protected _baseQuat = new THREE.Quaternion();
+  protected _prevBasePos = new THREE.Vector3();
+  protected _prevBaseQuat = new THREE.Quaternion();
 
   /** Copy the base body pose into the visual root (alpha interpolates between physics steps). */
   syncRootToBase(alpha: number) {
@@ -427,22 +434,49 @@ export class Robot {
     const headLim = { vmax: R.head.speed, amax: R.head.accel };
     const nPan = motor(s.pan, V.pan, clamp(T.pan, R.head.panMin, R.head.panMax), headLim, dt);
     const nTilt = motor(s.tilt, V.tilt, clamp(T.tilt, R.head.tiltMin, R.head.tiltMax), headLim, dt);
-    const bodyFree = this.tryMove((k) => {
+    // shaft + head: the arms ride along (hand targets move with the shaft), so check them too
+    const shaftFree = this.tryMove((k) => {
       s.shaft = lerp(f0.shaft, nShaft.pos, k);
-      s.hip = lerp(f0.hip, nHip.pos, k);
       s.pan = lerp(f0.pan, nPan.pos, k);
       s.tilt = lerp(f0.tilt, nTilt.pos, k);
     }, BODY, was.body);
-    if (bodyFree) {
+    if (shaftFree) {
       V.shaft = nShaft.vel;
-      V.hip = nHip.vel;
       V.pan = nPan.vel;
       V.tilt = nTilt.vel;
     } else {
-      V.shaft = V.hip = V.pan = V.tilt = 0; // motors stall against the obstacle
+      V.shaft = V.pan = V.tilt = 0; // motors stall against the obstacle
       T.shaft = s.shaft; // don't wind up the shaft target against an obstacle
     }
-    this.blocked.body = !bodyFree;
+    // hip lean: the arms' joints compensate as the torso tips, so each hand stays where it is (the
+    // operator's hands didn't move). The lean only stops if the torso, head or an arm would hit
+    // something, or a hand can't be held still (out of reach).
+    const hold = SIDES.map((side) => {
+      const w = this.wristInCarriage(side);
+      return { side, pos: w.pos.clone(), quat: w.quat.clone(), a0: { ...s.arm[side] } };
+    });
+    const leanQInv = new THREE.Quaternion();
+    const leanV = new THREE.Vector3();
+    const leanQ = new THREE.Quaternion();
+    const sol = {} as ArmAngles;
+    const leanFree = this.tryMove((k) => {
+      s.hip = lerp(f0.hip, nHip.pos, k);
+      leanQInv.setFromAxisAngle(X, s.hip);
+      for (const h of hold) {
+        Object.assign(s.arm[h.side], h.a0);
+        if (s.hip === f0.hip) continue;
+        leanV.copy(h.pos).sub(this.geo.hipInCarriage).applyQuaternion(leanQInv).sub(this.geo.shoulder[h.side]);
+        leanQ.copy(leanQInv).multiply(h.quat);
+        const r = solveArm(leanV, leanQ, h.side, sol, this.geo.L1, this.geo.L2, R.arm, h.a0);
+        // a small, smooth correction only (never a posture flip mid-lean)
+        let jump = 0;
+        for (const key of Object.keys(sol) as (keyof ArmAngles)[]) jump = Math.max(jump, Math.abs(sol[key] - h.a0[key]));
+        if (r.reached && jump < 0.2) Object.assign(s.arm[h.side], sol);
+      }
+    }, BODY, this.hits(BODY));
+    V.hip = leanFree ? nHip.vel : 0;
+    this.blocked.body = !shaftFree || !leanFree;
+    this.blocked.lean = !leanFree;
 
     // --- arms: IK from carriage-frame wrist targets into the leaning torso frame. Motor-profiled.
     const hipQ = _q2.setFromAxisAngle(X, -s.hip);
@@ -461,6 +495,14 @@ export class Robot {
         const { pos: wp, quat: wq } = this.wristInCarriage(side);
         const err = wp.distanceTo(p);
         const angErr = wq.angleTo(q);
+        // "stuck" = can't get any closer to where the operator is reaching *now*: a new reach (hand
+        // moved) or getting closer resets the timer
+        const lastT = this.lastTarget[side];
+        if (lastT.distanceTo(p) > 0.01 || err < this.bestErr[side] - 0.002) {
+          this.blockedTime[side] = 0;
+          this.bestErr[side] = err;
+          lastT.copy(p);
+        }
         const stuck = this.blockedTime[side] > CLUTCH.stuckTime && err > CLUTCH.blockedDist;
         if (this.engaged[side] && (stuck || err > CLUTCH.maxDist)) {
           this.engaged[side] = false;
@@ -489,10 +531,10 @@ export class Robot {
       // can rest on / slide along surfaces), or deeper than it already was
       this.pose();
       const d0 = was[side] ? this.depth(group, true) : 0;
-      const poseOk = (cand: ArmAngles) => {
+      const poseOk = (cand: ArmAngles, limit = Math.max(d0, CONTACT_SKIN)) => {
         Object.assign(a, cand);
         this.pose();
-        return this.depth(group, true) <= Math.max(d0, CONTACT_SKIN) + 1e-6;
+        return this.depth(group, true) <= limit + 1e-6;
       };
       let free = true;
       let reached = true;
@@ -530,18 +572,27 @@ export class Robot {
           if (d.lengthSq() > 1e-12) tries.push(d.clone().normalize().multiplyScalar(d === fwd ? CART.slideLead * 0.5 : reach));
         }
         tries.push(new THREE.Vector3());
+        // the same moves again but holding the hand's current angle: e.g. lift a claw off a worktop
+        // first, and turn it once there's room (turning while touching would dig the jaw tips in)
+        const nTurning = tries.length;
+        if (this.blocked[side] && ang > 0.35) for (let i = 0; i < nTurning; i++) tries.push(tries[i].clone());
+        const curQuat = wNow.quat.clone();
         let accepted = -1;
         for (let i = 0; i < tries.length; i++) {
           const pos = _v6.copy(base).add(tries[i]);
+          const tryQuat = i < nTurning ? candQuat : curQuat;
           if (pos.distanceTo(wNow.pos) > CART.maxLead && pos.distanceTo(wNow.pos) > base.distanceTo(wNow.pos)) continue; // don't run ahead of the real hand
           _v.copy(pos).sub(this.geo.hipInCarriage).applyQuaternion(hipQInv).sub(this.geo.shoulder[side]);
-          _q4.copy(hipQInv).multiply(candQuat);
+          _q4.copy(hipQInv).multiply(tryQuat);
           const r = solveArm(_v, _q4, side, _angles, this.geo.L1, this.geo.L2, R.arm, from);
+          // if this step's destination is clear, the motors may brush a hair deeper on the way there
+          // (joints don't move in a perfectly straight hand line), capped at a few millimetres
+          const goalClear = poseOk(_angles, CONTACT_SKIN);
           stepJoints(_angles, next, nextV);
-          if (poseOk(next)) {
+          if (poseOk(next, goalClear ? Math.max(d0, CONTACT_SKIN) + 0.001 : Math.max(d0, CONTACT_SKIN))) {
             Object.assign(va, nextV);
             cmd.pos.copy(pos);
-            cmd.quat.copy(candQuat);
+            cmd.quat.copy(tryQuat);
             reached = r.reached;
             accepted = i;
             break;
@@ -572,7 +623,8 @@ export class Robot {
       const progress = wAfter.pos.distanceTo(this.lastWrist[side]) + 0.1 * wAfter.quat.angleTo(this.lastWristQ[side]);
       this.lastWrist[side].copy(wAfter.pos);
       this.lastWristQ[side].copy(wAfter.quat);
-      this.blockedTime[side] = free || progress > 0.0005 ? 0 : this.blockedTime[side] + dt;
+      void progress;
+      this.blockedTime[side] = free ? 0 : this.blockedTime[side] + dt;
       this.reached[side] = reached && free;
     }
 
@@ -593,12 +645,15 @@ export class Robot {
     let wy = approach(this.base.angvel().y, cmd.turn * B.maxTurnRate, B.maxTurnAccel * dt);
     // the base body itself is stopped by physics; the column, torso, head and arms ride on it,
     // so check them too before letting the base move (slide along the obstacle if possible)
+    // Already touching something (an arm resting on a counter)? Then only moves that don't push
+    // anything in deeper are allowed: backing off is fine, turning into the counter is not.
     this.blocked.base = false;
-    if (!was.body && (Math.abs(vx) + Math.abs(vz) + Math.abs(wy)) > 1e-4 && this.hitsAfterBaseMove(vx, vz, wy, dt)) {
+    const touchLimit = was.body ? Math.max(this.depth(BODY), CONTACT_SKIN) + 1e-6 : -1;
+    if ((Math.abs(vx) + Math.abs(vz) + Math.abs(wy)) > 1e-4 && this.hitsAfterBaseMove(vx, vz, wy, dt, touchLimit)) {
       this.blocked.base = true;
-      if (!this.hitsAfterBaseMove(vx, 0, 0, dt)) (vz = 0), (wy = 0);
-      else if (!this.hitsAfterBaseMove(0, vz, 0, dt)) (vx = 0), (wy = 0);
-      else if (!this.hitsAfterBaseMove(0, 0, wy, dt)) (vx = 0), (vz = 0);
+      if (!this.hitsAfterBaseMove(vx, 0, 0, dt, touchLimit)) (vz = 0), (wy = 0);
+      else if (!this.hitsAfterBaseMove(0, vz, 0, dt, touchLimit)) (vx = 0), (wy = 0);
+      else if (!this.hitsAfterBaseMove(0, 0, wy, dt, touchLimit)) (vx = 0), (vz = 0);
       else vx = vz = wy = 0;
     }
     const m = this.base.mass();
@@ -610,6 +665,11 @@ export class Robot {
     this.pose();
     for (const l of this.links) {
       l.node.matrixWorld.decompose(_v, _q, _s);
+      // q and -q are the same orientation, but the physics engine works out the link's spin from the
+      // change since last step: a sign flip would read as a half-turn in 1/120 s and the jaws would
+      // fling whatever they hold. Keep every link on the same sign as its previous pose.
+      if (_q.dot(l.prevQuat) < 0) _q.set(-_q.x, -_q.y, -_q.z, -_q.w);
+      l.prevQuat.copy(_q);
       l.body.setNextKinematicTranslation(_v);
       l.body.setNextKinematicRotation(_q);
     }
@@ -636,7 +696,7 @@ export class Robot {
   }
 
   /** Update the visual rig (and therefore probe poses) from the base body and joint state. */
-  private pose() {
+  protected pose() {
     this.syncRootToBase(1);
     this.applyPose();
     this.root.updateMatrixWorld(true);
@@ -675,8 +735,16 @@ export class Robot {
         if (ct) best = Math.min(best, ct.distance);
       }
     }
+    this._clawSigned = best;
     return Math.max(0, best);
   }
+
+  /** How far (m) the two claws are pushed into each other (0 = not overlapping). */
+  clawOverlap() {
+    this.clawGap();
+    return Math.max(0, -this._clawSigned);
+  }
+  private _clawSigned = 0;
 
   /** Total penetration depth (m) of the probes in `groups` into fixed geometry (and, optionally, the robot itself). */
   depth(groups: ReadonlySet<ProbeGroup>, includeSelf = false) {
@@ -736,14 +804,14 @@ export class Robot {
   }
 
   /** Would the upper body / arms hit fixed geometry if the base moved with this velocity for dt? */
-  private hitsAfterBaseMove(vx: number, vz: number, wy: number, dt: number) {
+  private hitsAfterBaseMove(vx: number, vz: number, wy: number, dt: number, depthLimit = -1) {
     const t = this.base.translation();
     const r = this.base.rotation();
     this.root.position.set(t.x + vx * dt * 2, 0, t.z + vz * dt * 2); // look one step ahead + margin
     this.root.quaternion.set(r.x, r.y, r.z, r.w).multiply(_q.setFromAxisAngle(Y, wy * dt * 2));
     this.applyPose();
     this.root.updateMatrixWorld(true);
-    const hit = this.hits(BODY);
+    const hit = depthLimit < 0 ? this.hits(BODY) : this.depth(BODY) > depthLimit;
     this.pose();
     return hit;
   }
@@ -761,7 +829,9 @@ export class Robot {
         if (f.side !== side) continue;
         const ft = f.body.translation();
         _v.set(ft.x - pt.x, ft.y - pt.y, ft.z - pt.z).applyQuaternion(_q);
-        sum += (_v.z - f.anchorLocal.z) * f.dir;
+        const open = (_v.z - f.anchorLocal.z) * f.dir;
+        this.fingerOpen.set(f.node, clamp(open, -0.012, ROBOT.gripper.travel));
+        sum += open;
         n++;
       }
       this.state.jaw[side] = clamp(sum / n, -0.012, ROBOT.gripper.travel);
@@ -783,8 +853,8 @@ export class Robot {
 
 /** Parts already touching may slide along a surface within this contact depth (m), never deeper. */
 const CONTACT_SKIN = 0.002;
-const ARM_KEYS = ['pitch', 'abd', 'elbow', 'roll', 'wristPitch', 'wristYaw'] as const;
-const zeroArm = (): ArmAngles => ({ pitch: 0, abd: 0, elbow: 0, roll: 0, wristPitch: 0, wristYaw: 0 });
+export const ARM_KEYS = ['pitch', 'abd', 'elbow', 'roll', 'wristPitch', 'wristYaw'] as const;
+export const zeroArm = (): ArmAngles => ({ pitch: 0, abd: 0, elbow: 0, roll: 0, wristPitch: 0, wristYaw: 0 });
 const _brake: ArmAngles = zeroArm();
 const _axis: Axis = { pos: 0, vel: 0 };
 /** One motor step for a joint (see MotorProfile). */
@@ -800,7 +870,7 @@ const _wp = new THREE.Vector3();
 const _wq = new THREE.Quaternion();
 const _ws = new THREE.Vector3();
 
-type ProbeGroup = 'column' | 'torso' | 'head' | 'base' | Side;
+export type ProbeGroup = 'column' | 'torso' | 'head' | 'base' | Side;
 interface Probe {
   node: THREE.Object3D;
   shape: RAPIER.Shape;
