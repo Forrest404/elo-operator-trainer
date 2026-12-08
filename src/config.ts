@@ -222,9 +222,10 @@ export const TASK = {
  * Trigger motor (optional): a small motor on the controller's trigger that pushes back harder while
  * the claw squeezes something. It is the spring-back motor of the quest-haptics project, driven
  * through that project's control program (`python3 spring.py`) on this computer. Only used when this
- * computer runs the physics (`npm run quest`, `npm run headset`). The trainer only ever changes the
- * motor's maximum torque, between freeVolts and maxVolts: starting and stopping it stays with the
- * control program's own page.
+ * computer runs the physics (`npm run quest`, `npm run headset`). The trainer changes the motor's
+ * maximum torque, between freeVolts and maxVolts, keeps its spring at the stiffness and damping below,
+ * and (autoStart) starts a stopped spring again while the claw is empty. Stop on the control
+ * program's own page always works.
  */
 export const HAPTICS = {
   /** false: never look for the motor */
@@ -249,4 +250,12 @@ export const HAPTICS = {
   step: 0.01,
   /** how long to wait before looking for the control program again when it is not running (ms) */
   retryMs: 2000,
+  /** the spring the motor is kept at: stiffness (volts per radian) and damping (volts per rad/s).
+   *  Measured with a hand on the shaft: at stiffness 20 with damping 0.03 it rings around its centre
+   *  at 3 V until the board cuts it off. Firm and well damped does not. */
+  stiffness: 40,
+  damping: 0.2,
+  /** true: a stopped spring (never started, or cut off by one of the board's own checks) is started
+   *  again once the claw is empty, with the torque at freeVolts. false: only its own page starts it. */
+  autoStart: true,
 };

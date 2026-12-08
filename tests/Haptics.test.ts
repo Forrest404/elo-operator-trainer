@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { torqueFor, ease } from '../src/app/haptics';
 import { hapticsLink, type HapticsLink } from '../server/hapticsLink';
 
-const CFG = { url: '', freeVolts: 0.5, maxVolts: 2.0, deadband: 0.05, smoothing: 0, sendEveryMs: 5, step: 0.03, retryMs: 20 };
+const CFG = { url: '', freeVolts: 0.5, maxVolts: 2.0, deadband: 0.05, smoothing: 0, sendEveryMs: 5, step: 0.03, retryMs: 20, stiffness: 40, damping: 0.2, autoStart: true };
 
 describe('trigger motor: torque for a squeeze', () => {
   it('is the free level for an empty claw and the maximum at the hardest squeeze', () => {
@@ -64,9 +64,10 @@ describe('trigger motor: easing the squeeze', () => {
 });
 
 /** A stand-in for quest-haptics' spring.py: the same two addresses, the same header check. */
-function fakeSpring(status: (m: number) => object = (m) => ({ live: true, state: 'on', m, problem: '', error: '', board: 'test' })) {
+type Board = { state: string; fault: string; m: number; k: number; d: number };
+function fakeSpring(status: (b: Board) => object = (b) => ({ live: true, ...b, problem: '', error: '', board: 'test' }), start: Partial<Board> = {}) {
   const got: string[] = [];
-  let m = 1.5;
+  const b: Board = { state: 'on', fault: '', m: 1.5, k: 40, d: 0.2, ...start };
   let polls = 0;
   const server = createServer((req, res) => {
     const json = (o: object, code = 200) => {
@@ -76,19 +77,20 @@ function fakeSpring(status: (m: number) => object = (m) => ({ live: true, state:
     if (req.headers['x-spring'] !== '1') return json({ error: 'not allowed' }, 403);
     if (req.method === 'GET' && req.url === '/state') {
       polls++;
-      return json(status(m));
+      return json(status(b));
     }
     let body = '';
     req.on('data', (d) => (body += d));
     req.on('end', () => {
       got.push(body);
-      const v = /^M (\S+)$/.exec(body);
-      if (v) m = Number(v[1]);
+      const v = /^([MKD]) (\S+)$/.exec(body);
+      if (v) b[v[1].toLowerCase() as 'm' | 'k' | 'd'] = Number(v[2]);
+      if (body === 'A') (b.state = 'on'), (b.fault = '');
       json({});
     });
   });
-  return new Promise<{ url: string; got: string[]; polls: () => number; server: Server }>((ok) =>
-    server.listen(0, '127.0.0.1', () => ok({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, got, polls: () => polls, server })),
+  return new Promise<{ url: string; got: string[]; polls: () => number; server: Server; board: Board }>((ok) =>
+    server.listen(0, '127.0.0.1', () => ok({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, got, polls: () => polls, server, board: b })),
   );
 }
 
@@ -124,7 +126,7 @@ describe('trigger motor: link to its control program', () => {
       await sleep(5);
     }
     expect(spring.got.length, 'nothing new to say while the squeeze is steady').toBe(n);
-    expect(spring.got.every((c) => /^M \d\.\d\d$/.test(c)), 'only ever sets maximum torque').toBe(true);
+    expect(spring.got.every((c) => /^M \d\.\d\d$/.test(c)), 'a started, well-set motor only ever hears a new maximum torque').toBe(true);
     expect(log.join('\n')).toMatch(/trigger motor/i);
   });
 
@@ -158,7 +160,7 @@ describe('trigger motor: link to its control program', () => {
 
   it('sets the torque again if the board forgot it (it restarts with its own default)', async () => {
     let forget = false;
-    const spring = await fakeSpring((m) => ({ live: true, state: 'on', m: forget ? 1.5 : m, problem: '', error: '', board: 'test' }));
+    const spring = await fakeSpring((b) => ({ live: true, ...b, m: forget ? 1.5 : b.m, problem: '', error: '', board: 'test' }));
     closers.push(() => spring.server.close());
     const link = open(spring.url);
     link.set(1);
@@ -169,6 +171,45 @@ describe('trigger motor: link to its control program', () => {
     closers.push(() => clearInterval(keep));
     await until(() => spring.got.length > n);
     expect(spring.got[spring.got.length - 1]).toBe('M 2.00');
+  });
+
+  it('keeps the spring firm and well damped: sets stiffness and damping once if the board has other values', async () => {
+    const spring = await fakeSpring(undefined, { k: 20, d: 0.03 });
+    closers.push(() => spring.server.close());
+    const link = open(spring.url);
+    const keep = setInterval(() => link.set(0), 5);
+    closers.push(() => clearInterval(keep));
+    await until(() => spring.got.includes('K 40') && spring.got.includes('D 0.2'));
+    await sleep(900); // two more status reads
+    expect(spring.got.filter((c) => c.startsWith('K ')).length, 'not repeated once the board has it').toBe(1);
+    expect(spring.got.filter((c) => c.startsWith('D ')).length).toBe(1);
+  });
+
+  it('starts a stopped spring by itself, but only with the torque at the empty-claw level', async () => {
+    const spring = await fakeSpring(undefined, { state: 'off', fault: 'shaking: lower the stiffness', m: 2.0 });
+    closers.push(() => spring.server.close());
+    const link = open(spring.url);
+    let squeeze = 1;
+    const keep = setInterval(() => link.set(squeeze), 5);
+    closers.push(() => clearInterval(keep));
+    await sleep(900);
+    expect(spring.got.includes('A'), 'never while the claw is squeezing').toBe(false);
+    squeeze = 0.02; // an empty claw: its jaws push a little on themselves
+    await until(() => spring.got.includes('A'));
+    expect(spring.board.m, 'torque was at the empty-claw level when it started').toBe(0.5);
+    await sleep(900);
+    expect(spring.got.filter((c) => c === 'A').length, 'once').toBe(1);
+  });
+
+  it('leaves starting to the person when told to', async () => {
+    const spring = await fakeSpring(undefined, { state: 'off' });
+    closers.push(() => spring.server.close());
+    const link: HapticsLink = hapticsLink({ ...CFG, url: spring.url, autoStart: false }, () => {});
+    closers.push(() => link.stop());
+    const keep = setInterval(() => link.set(0), 5);
+    closers.push(() => clearInterval(keep));
+    await sleep(1000);
+    expect(spring.got.includes('A')).toBe(false);
   });
 
   it('says nothing to a program on that address that is not the motor’s', async () => {

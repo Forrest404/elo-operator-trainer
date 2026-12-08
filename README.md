@@ -102,12 +102,15 @@ holding the object. It works whenever your laptop does the physics (both ways ab
    ```
    python3 spring.py
    ```
-2. On the page it opens, press **Start spring**. The trainer never starts or stops the motor itself.
-3. Start the trainer as above. Its window prints `trigger motor: spring is on` when it has found the motor.
+2. Start the trainer as above. Its window prints `trigger motor: spring is on` when the motor is ready.
 
-The trainer only changes the motor's maximum torque: none while the claw is empty, up to the hardest
-(3 V) when the trigger is fully pressed on an object. It goes back to none when the headset disconnects.
-The settings (which claw, how light, how hard) are under `HAPTICS` in `src/config.ts`. Without the motor
+While a headset is driving, the trainer sets the motor's maximum torque: none while the claw is empty,
+up to the hardest (3 V) when the trigger is fully pressed on an object. It also keeps the motor's spring
+firm and well damped, and starts the spring by itself, always with the claw empty so it starts with no
+torque. If one of the motor's own safety checks switches it off, it is started again the next time the
+claw is empty. Stop on the control program's page always works. The torque goes back to none when the
+headset disconnects. The settings (which claw, how hard, stiffness, damping, whether it may start the
+motor) are under `HAPTICS` in `src/config.ts`. Without the motor
 nothing changes: the trainer prints one line saying it was not found and carries on.
 
 ## The drill
