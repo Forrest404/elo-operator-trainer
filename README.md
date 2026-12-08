@@ -79,7 +79,9 @@ Without a headset, Meta's WebXR emulator (IWER) is installed automatically so **
      (`--quick` for a fast low-quality check), writes `public/assets/lightmaps/` and re-exports
      `kitchen.glb`. It also renders `blender/renders/ref_*.png`: open the app with `?view=spawn`
      (or `corner`, `sink`) to see the browser from the same camera.
-- Doors and drawers open in MuJoCo (`?physics=mujoco` and `npm run mac`). In the Rapier mode they stay shut.
+- Doors and drawers open in MuJoCo, which is what a computer gets by default (and `npm run mac`). A Quest opening
+  the page gets Rapier, where they stay shut, because the headset would have to run the physics itself.
+  `?physics=mujoco` or `?physics=rapier` in the link picks one on any device.
 - `src/config.ts`: every tunable number (joint limits, speeds, grip force, penalties).
   Replace the estimates with the real robot's specs here.
 - `src/robot/`: analytic arm IK and the robot's physical body.

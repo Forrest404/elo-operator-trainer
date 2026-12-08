@@ -14,6 +14,7 @@ import { showPart, shutParts, viewParts, type ViewPart } from './physics/parts';
 import { stowedItems } from './render/stowed';
 import { plainGlass } from './render/glass';
 import { startScreen } from './app/startScreen';
+import { pickEngine } from './app/engine';
 import { fixedCastNoShadows } from './render/shadows';
 import { buildWorldXml } from './physics/mujoco/buildWorldXml';
 import { MjWorld } from './physics/mujoco/MjWorld';
@@ -89,10 +90,13 @@ async function main() {
   }
 
   // ------------------------------------------------------------------ assets + physics
-  // physics engine: 'mac' = the Mac that served this page runs MuJoCo (`npm run mac`), otherwise on
-  // this device: MuJoCo (?physics=mujoco) or Rapier (default, until the switch-over)
-  const ENGINE: 'mac' | 'mujoco' | 'rapier' =
-    import.meta.env.VITE_PHYSICS === 'mac' ? 'mac' : new URLSearchParams(location.search).get('physics') === 'mujoco' ? 'mujoco' : 'rapier';
+  // physics engine (see pickEngine): the Mac that served this page, or on this device MuJoCo
+  // (computers) or Rapier (Quest); ?physics=mujoco|rapier overrides
+  const ENGINE = pickEngine({
+    mac: import.meta.env.VITE_PHYSICS === 'mac',
+    query: new URLSearchParams(location.search).get('physics'),
+    quest: IS_QUEST,
+  });
   setLoading('Loading physics…');
   if (ENGINE === 'rapier') await initRapier();
   setLoading('Loading kitchen and robot…');
