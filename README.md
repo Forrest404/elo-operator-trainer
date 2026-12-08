@@ -41,44 +41,56 @@ On Windows, if PowerShell says "running scripts is disabled on this system", use
 ## 3. Use it with a Meta Quest
 
 Your laptop does the physics and the headset shows it, so cupboards and drawers open and the headset stays
-fast. The laptop and the headset must be on the same Wi-Fi.
+fast. Do steps 1 and 2 of "Run it on your own laptop" first.
 
-1. Do steps 1 and 2 of "Run it on your own laptop" above.
-2. Start it:
+### With a USB cable (one command)
+
+Set up once:
+
+- Turn on developer mode for the headset in the Meta Horizon phone app.
+- Install `adb`, the tool that talks to the headset over USB. On a Mac: `brew install android-platform-tools`.
+  On Windows: download [platform tools](https://developer.android.com/tools/releases/platform-tools). If you
+  have Android Studio, you already have it.
+
+Then, every time:
+
+1. Plug the headset into the laptop and switch it on.
+2. Run:
+   ```bash
+   npm run headset
+   ```
+3. Put the headset on. The first time, it asks whether to allow USB debugging: choose **Allow**.
+4. The trainer opens in the headset's browser by itself. Press **Start**. You are now in the kitchen, in
+   front of a menu.
+5. Point at **Start** on the menu and pull the trigger.
+6. Hold the controllers inside the two glowing hands and press **A**. The drill begins.
+
+Leave the terminal open while you play. Press `Ctrl + C` in it to stop. If the trainer does not open by
+itself, open the headset's browser and go to `http://localhost:5174`.
+
+### Over Wi-Fi (no cable)
+
+The laptop and the headset must be on the same Wi-Fi.
+
+1. Run:
    ```bash
    npm run quest
    ```
    On Windows, a firewall box may appear the first time. Choose **Allow**, or the headset cannot reach
    your laptop.
-3. Find the line that starts with `Network:` in the terminal. It shows an address like
+2. Find the line that starts with `Network:` in the terminal. It shows an address like
    `https://192.168.1.20:5173/`. Yours will have different numbers. If there are two such lines, use the
    one that does not start with `127`.
-4. Put on the headset, open the Quest browser and type in that address.
-5. The browser warns about the certificate. Choose **Advanced**, then continue to the page. (The warning
+3. Put on the headset, open the Quest browser and type in that address.
+4. The browser warns about the certificate. Choose **Advanced**, then continue to the page. (The warning
    appears because the page comes from your own laptop.)
-6. Press **Start**. You are now in the kitchen, in front of a menu.
-7. Point at **Start** on the menu and pull the trigger.
-8. Hold the controllers inside the two glowing hands and press **A**. The drill begins.
+5. Carry on from step 4 of the cable steps above.
 
-The menu shows "Physics on your computer" in green when the headset is connected to your laptop. Keep the
-terminal open while you play. One headset can drive at a time.
+Some Wi-Fi networks (universities, cafes) stop devices from reaching each other. If the headset cannot open
+the address, use the cable.
 
-### If the headset cannot open the address
-
-Some Wi-Fi networks (universities, cafes) stop devices from reaching each other. Use a USB cable instead.
-This needs developer mode on the Quest and `adb` on the laptop (it comes with Android's
-[platform tools](https://developer.android.com/tools/releases/platform-tools)).
-
-1. Plug the Quest into the laptop.
-2. In one terminal:
-   ```bash
-   npm run quest:usb
-   ```
-3. In a second terminal:
-   ```bash
-   adb reverse tcp:5174 tcp:5174
-   ```
-4. In the Quest browser, open `http://localhost:5174` and carry on from step 6 above.
+The menu shows "Physics on your computer" in green when the headset is connected to your laptop. One
+headset can drive at a time.
 
 ## The drill
 
@@ -123,10 +135,14 @@ This needs developer mode on the Quest and `adb` on the laptop (it comes with An
 ## If something looks wrong
 
 - **The website shows an old version.** Close every tab of the site and open it again.
-- **The headset says your computer has a different kitchen loaded.** Stop `npm run quest` with `Ctrl + C`,
+- **The headset says your computer has a different kitchen loaded.** Stop the command with `Ctrl + C`,
   start it again, and reload the page in the headset.
 - **The headset cannot open the address.** Check both are on the same Wi-Fi. On Windows, check the firewall
-  allowed Node.js. Otherwise use the USB cable steps above.
+  allowed Node.js. Otherwise use the USB cable.
+- **`npm run headset` says the port is already in use.** Another copy of the trainer is running. Stop it
+  with `Ctrl + C` in its window, or run `npm run headset -- 5180`.
+- **`npm run headset` keeps waiting for the headset.** Check the cable carries data (some only charge),
+  that developer mode is on, and that you chose Allow inside the headset.
 - **Cupboards and drawers do not open.** They open on a computer and in "Use it with a Meta Quest". They
   stay shut if you open the website link directly in the headset, because the headset is not fast enough
   to do that physics on its own.

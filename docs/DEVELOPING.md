@@ -10,6 +10,7 @@ How to use the trainer is in the [README](../README.md). This page is for changi
 | `npm run dev` | The same at `https://<this-computer>:5173`, reachable from a headset on the same Wi-Fi |
 | `npm run quest` | Physics on this computer, picture on the headset (Wi-Fi, port 5173). `npm run mac` is the same |
 | `npm run quest:usb` | The same over a USB cable (port 5174). `npm run mac:usb` is the same |
+| `npm run headset` | `quest:usb`, plus it links a plugged-in Quest through `adb` and opens the page in its browser (`scripts/headset.mjs`) |
 | `node scripts/smoke.mjs` | Starts each of the above in turn and checks it answers |
 | `npm test` | All tests |
 | `npm run typecheck` | Type check |

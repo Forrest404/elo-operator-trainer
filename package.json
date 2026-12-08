@@ -7,6 +7,7 @@
     "dev": "vite --host",
     "quest": "vite --mode quest --host --port 5173 --strictPort",
     "quest:usb": "vite --mode questusb --host 127.0.0.1 --port 5174 --strictPort",
+    "headset": "node scripts/headset.mjs",
     "mac": "npm run quest",
     "mac:usb": "npm run quest:usb",
     "build": "vite build",
