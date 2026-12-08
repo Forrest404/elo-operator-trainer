@@ -63,6 +63,16 @@ Without a headset, Meta's WebXR emulator (IWER) is installed automatically so **
 - `blender/build_robot.py`, `blender/build_kitchen.py`: reproducible Blender scripts that model the robot
   (from the reference videos) and the kitchen, then export `public/assets/*.glb`. Re-run with
   `/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/build_robot.py`.
+- The kitchen takes three steps (the downloads are CC0 scans from Poly Haven, kept out of git):
+  1. `SSL_CERT_FILE=/etc/ssl/cert.pem python3 blender/fetch_assets.py` downloads the textures, models
+     and sky (about 200 MB, once).
+  2. `Blender -b --factory-startup --python blender/build_kitchen.py` builds the room, the cabinets with
+     their doors and drawers, the contents and the colliders, and exports an unlit `kitchen.glb`.
+  3. `Blender -b blender/kitchen.blend --python blender/bake_kitchen.py` bakes the lighting with Cycles
+     (`--quick` for a fast low-quality check), writes `public/assets/lightmaps/` and re-exports
+     `kitchen.glb`. It also renders `blender/renders/ref_*.png`: open the app with `?view=spawn`
+     (or `corner`, `sink`) to see the browser from the same camera.
+- Doors and drawers open in MuJoCo (`?physics=mujoco` and `npm run mac`). In the Rapier mode they stay shut.
 - `src/config.ts`: every tunable number (joint limits, speeds, grip force, penalties).
   Replace the estimates with the real robot's specs here.
 - `src/robot/`: analytic arm IK and the robot's physical body.

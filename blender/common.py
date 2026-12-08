@@ -168,7 +168,8 @@ def to_mesh(obj):
     return bpy.context.active_object
 
 
-def export_glb(path, objects):
+def export_glb(path, objects, image_format='AUTO'):
+    """image_format 'WEBP' keeps big scanned textures small (three.js reads EXT_texture_webp)."""
     for o in bpy.context.scene.objects:
         o.select_set(False)
     for o in objects:
@@ -183,4 +184,6 @@ def export_glb(path, objects):
         export_yup=True,
         export_cameras=False,
         export_lights=False,
+        export_image_format=image_format,
+        export_image_quality=85,
     )

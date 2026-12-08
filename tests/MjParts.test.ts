@@ -6,11 +6,15 @@ import { buildWorldXml } from '../src/physics/mujoco/buildWorldXml';
 import { MjWorld } from '../src/physics/mujoco/MjWorld';
 import { mjProps } from '../src/physics/mujoco/mjProps';
 import { mjParts, type MjPart } from '../src/physics/mujoco/mjParts';
+import { MjRobot } from '../src/robot/MjRobot';
+import { zeroCommand, type RobotCommand } from '../src/app/Controls';
 
 /** Doors and drawers in the real kitchen.glb, simulated in MuJoCo. */
 let kitchen: THREE.Group;
+let robotModel: THREE.Group;
 beforeAll(async () => {
   kitchen = await loadGlb('kitchen.glb');
+  robotModel = await loadGlb('robot.glb');
 });
 const worlds: MjWorld[] = [];
 afterEach(() => {
@@ -150,5 +154,50 @@ describe('Kitchen doors and drawers (MuJoCo)', () => {
     expect(after.distanceTo(before)).toBeGreaterThan(0.2);
     const pose = door.pose(new THREE.Vector3(), new THREE.Quaternion());
     expect(pose.quat.angleTo(door.closed.quat)).toBeCloseTo(1.0, 3);
+  });
+
+  it('the robot grips the fridge handle in its claw and backs up: the door opens with it', async () => {
+    const scene = kitchen.clone(true);
+    const meta = readSceneMeta(scene);
+    const robot = new MjRobot(robotModel.clone(true));
+    const w = await MjWorld.create(buildWorldXml(meta, robot.buildXml(new THREE.Vector3(1.7, 0, -1.28))));
+    worlds.push(w);
+    robot.attach(w);
+    const door = mjParts(w, meta).find((p) => p.label === 'Fridge door')!;
+    const drive = (seconds: number, cmd: Partial<RobotCommand> = {}) => {
+      const c = { ...zeroCommand(), ...cmd };
+      for (let i = 0; i < Math.round(seconds / w.timestep); i++) {
+        robot.grip = { L: c.gripL, R: c.gripR };
+        robot.preStep(c, w.timestep);
+        w.step();
+        robot.postStep();
+      }
+    };
+    const world = (name: string) => robot.j[name].getWorldPosition(new THREE.Vector3());
+    drive(0.3);
+    robot.root.updateMatrixWorld(true);
+    const clawOffset = world('TCP_R').sub(world('JNT_WristYaw_R'));
+    const quat = robot.wristInCarriage('R').quat.clone();
+    /** move the claw's centre to p (world) in a straight line over `seconds`, the hand kept level */
+    const clawTo = (p: THREE.Vector3, seconds: number, gripR = 0) => {
+      const from = robot.targets.wristPos.R?.clone() ?? robot.wristInCarriage('R').pos.clone();
+      robot.root.updateMatrixWorld(true);
+      const to = p.clone().sub(clawOffset).applyMatrix4(robot.carriageMatrix().invert());
+      const n = Math.round(seconds / 0.02);
+      for (let k = 1; k <= n; k++) {
+        robot.targets.wristPos.R = from.clone().lerp(to, k / n);
+        robot.targets.wristQuat.R = quat;
+        drive(0.02, { gripR });
+      }
+    };
+    const handle = door.handleWorld();
+    clawTo(handle.clone().add(new THREE.Vector3(0, 0, 0.1)), 1.5); // in front of the handle, claw open
+    clawTo(handle.clone().add(new THREE.Vector3(0, 0, -0.012)), 0.8); // around it
+    drive(1.0, { gripR: 1 }); // squeeze
+    drive(2.0, { gripR: 1, forward: -0.35, strafe: 0.12 }); // back up (drifting right with the door's swing)
+    robot.root.updateMatrixWorld(true);
+    expect(deg(door.q)).toBeGreaterThan(20);
+    expect(world('TCP_R').distanceTo(door.handleWorld()), 'the handle slipped out of the claw').toBeLessThan(0.05);
+    expect(robot.engaged.R, 'the arm paused (it took the door for an obstacle)').toBe(true);
   });
 });

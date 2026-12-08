@@ -951,7 +951,7 @@ for o in PH.all_objects:
     o.hide_render = True
 bpy.ops.wm.save_as_mainfile(filepath=OUT_BLEND)
 if '--no-export' not in sys.argv:
-    export_glb(OUT_GLB, list(bpy.context.scene.objects))
+    export_glb(OUT_GLB, list(bpy.context.scene.objects), image_format='WEBP')
 
 
 def top_z(name):

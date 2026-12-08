@@ -1,0 +1,65 @@
+import { describe, it, expect, beforeAll } from 'vitest';
+import * as THREE from 'three';
+import { existsSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { loadGlb } from './helpers/assets';
+
+/** The baked lighting written by blender/bake_kitchen.py, and the Quest budget for the kitchen. */
+const ASSETS = resolve(__dirname, '../public/assets');
+let kitchen: THREE.Group;
+beforeAll(async () => {
+  kitchen = await loadGlb('kitchen.glb');
+});
+const inProp = (o: THREE.Object3D | null): boolean => !!o && (o.userData?.body === 'dynamic' || inProp(o.parent));
+const atlasOf = (o: THREE.Object3D | null): number | undefined => {
+  for (; o; o = o.parent) if (typeof o.userData?.lightmap === 'number') return o.userData.lightmap;
+  return undefined;
+};
+
+describe('baked kitchen lighting', () => {
+  it('lists its lightmaps, and they and the environment image are there', () => {
+    const atlases = JSON.parse(kitchen.userData.lightmaps) as { file: string; scale: number }[];
+    expect(atlases.length).toBeGreaterThanOrEqual(3);
+    for (const a of atlases) {
+      expect(existsSync(resolve(ASSETS, 'lightmaps', a.file)), a.file).toBe(true);
+      expect(a.scale).toBeGreaterThan(0);
+    }
+    expect(existsSync(resolve(ASSETS, 'lightmaps', 'env.hdr'))).toBe(true);
+  });
+
+  it('every fixed surface has a lightmap and its second UV set; loose items have none', () => {
+    const atlases = JSON.parse(kitchen.userData.lightmaps) as unknown[];
+    let baked = 0;
+    const missing: string[] = [];
+    kitchen.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const i = atlasOf(m);
+      if (inProp(m)) {
+        expect(i, `${m.name} is a loose item`).toBeUndefined();
+        return;
+      }
+      if (i === undefined) {
+        const mat = m.material as THREE.MeshStandardMaterial;
+        // glass and lamps are not baked
+        if (!(mat.transparent || mat.emissiveIntensity > 1 || /Glass|Light|Window|PET/.test(mat.name))) missing.push(m.name);
+        return;
+      }
+      expect(i).toBeLessThan(atlases.length);
+      expect(m.geometry.attributes.uv1, `${m.name} has no lightmap UVs`).toBeDefined();
+      baked++;
+    });
+    expect(missing).toEqual([]);
+    expect(baked).toBeGreaterThan(300);
+  });
+
+  it('fits the Quest budget: under 500k triangles and a glb under 40 MB', () => {
+    let tris = 0;
+    kitchen.traverse((o) => {
+      const g = (o as THREE.Mesh).geometry;
+      if ((o as THREE.Mesh).isMesh) tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+    });
+    expect(tris).toBeLessThan(500_000);
+    expect(statSync(resolve(ASSETS, 'kitchen.glb')).size / 1e6).toBeLessThan(40);
+  });
+});

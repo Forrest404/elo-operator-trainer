@@ -30,6 +30,7 @@ import { Panel } from './ui/Panel';
 import { drawMenu, drawAlign, drawHud, drawResults } from './ui/Screens';
 import { ROBOT, OPERATOR, MUJOCO } from './config';
 import { mergeStatic, mergeRigid } from './render/merge';
+import { applyBakedLighting } from './render/baked';
 import { makeAxes, makeHandMarker } from './ui/Gizmo';
 
 const SIDES: Side[] = ['L', 'R'];
@@ -65,7 +66,9 @@ async function main() {
   rig.add(camera);
   scene.add(rig);
 
-  scene.add(new THREE.HemisphereLight('#fffaf0', '#8a7560', 1.1));
+  /** lights used only without baked lighting */
+  const liveFill: THREE.Light[] = [new THREE.HemisphereLight('#fffaf0', '#8a7560', 1.1)];
+  scene.add(liveFill[0]);
   const sun = new THREE.DirectionalLight('#fff4e5', 2.2);
   sun.position.set(1.2, 4.5, 1.6);
   sun.castShadow = true;
@@ -78,6 +81,7 @@ async function main() {
     const pl = new THREE.PointLight('#ffd9a8', 1.2, 4, 2);
     pl.position.set(x, 1.8, -0.25);
     scene.add(pl);
+    liveFill.push(pl);
   }
 
   // ------------------------------------------------------------------ assets + physics
@@ -100,6 +104,18 @@ async function main() {
     if (mat?.transparent) mat.depthWrite = false;
   });
   scene.add(kitchen);
+  // baked lighting (blender/bake_kitchen.py): the fixed kitchen is lit by its lightmaps, everything
+  // else by the 360 degree image of the lit kitchen plus the one shadow light
+  setLoading('Loading lighting…');
+  const baked = await applyBakedLighting(kitchen, renderer, 'assets/lightmaps');
+  if (baked) {
+    scene.environment = baked.env;
+    scene.environmentIntensity = 1;
+    scene.background = baked.env;
+    for (const l of liveFill) scene.remove(l);
+    sun.intensity = 0.9; // a little extra key light on the robot and items, and their shadows
+    console.info(`baked lighting: ${baked.meshes} meshes`);
+  }
   const propRoot = new THREE.Group();
   scene.add(propRoot);
 
@@ -444,6 +460,21 @@ async function main() {
   let fpsAcc = 0, fpsN = 0;
   (window as any).sim = { robot, props, remote, engine: ENGINE, world: (window as any).mj ?? (window as any).world, renderer, get state() { return state; }, get task() { return task; }, zones, calib, desktop, fps: 0 };
 
+  // ?view=<name>: look from one of the Cycles reference cameras (blender/bake_kitchen.py), to compare
+  // the browser with blender/renders/ref_<name>.png. The robot and panels are hidden.
+  const refViews = typeof kitchen.userData.ref_views === 'string' ? JSON.parse(kitchen.userData.ref_views) : {};
+  const refView: [number[], number[], number] | null = refViews[new URLSearchParams(location.search).get('view') ?? ''] ?? null;
+  const zUp = (v: number[]) => new THREE.Vector3(v[0], v[2], -v[1]);
+  function showRefView([pos, target, lens]: [number[], number[], number]) {
+    rig.matrix.identity();
+    camera.position.copy(zUp(pos));
+    camera.lookAt(zUp(target));
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(18 / lens / camera.aspect)); // Blender: 36 mm wide sensor
+    camera.updateProjectionMatrix();
+    robot.root.visible = false;
+    for (const p of [menu, align, results, hud]) p.mesh.visible = false;
+  }
+
   renderer.setAnimationLoop(() => {
     timer.update();
     const dt = Math.min(timer.getDelta(), 0.05);
@@ -696,6 +727,7 @@ async function main() {
     const flying = camBlend > 0 && camBlend < 1 ? Math.sin(Math.PI * camBlend) * 0.6 : 0; // comfort while the camera flies
     (vignette.material as THREE.ShaderMaterial).uniforms.strength.value = Math.max(flying, state === 'run' && camBlend === 0 ? motion * 0.75 : 0);
 
+    if (refView) showRefView(refView);
     renderer.render(scene, camera);
   });
   let frameNo = 0;

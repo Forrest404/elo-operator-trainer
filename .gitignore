@@ -10,3 +10,5 @@ android/twa/
 .deploy/
 blender/assets/
 __pycache__/
+blender/kitchen_baked.blend
+blender/*.blend1

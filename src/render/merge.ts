@@ -3,9 +3,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 /**
  * Draw-call reduction for Quest. Meshes that never move relative to each other are baked into
- * one geometry per material (+shadow flags). Only position/normal/uv are kept.
+ * one geometry per material (+shadow flags). Only position/normal/uv/uv1 (baked lightmap) are kept.
  */
-function normalized(g: THREE.BufferGeometry, m: THREE.Matrix4) {
+function normalized(g: THREE.BufferGeometry, m: THREE.Matrix4, withUv1: boolean) {
   const out = new THREE.BufferGeometry();
   const src = g.index ? g : g.clone().setIndex([...Array(g.attributes.position.count).keys()]);
   out.setAttribute('position', src.attributes.position.clone());
@@ -13,20 +13,25 @@ function normalized(g: THREE.BufferGeometry, m: THREE.Matrix4) {
   else out.computeVertexNormals();
   const n = src.attributes.position.count;
   out.setAttribute('uv', src.attributes.uv ? src.attributes.uv.clone() : new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  if (withUv1) out.setAttribute('uv1', src.attributes.uv1 ? src.attributes.uv1.clone() : new THREE.BufferAttribute(new Float32Array(n * 2), 2));
   out.setIndex(src.index!.clone());
   out.applyMatrix4(m);
   return out;
 }
 
 function mergeInto(target: THREE.Object3D, meshes: THREE.Mesh[], toLocal: THREE.Matrix4) {
-  const groups = new Map<string, { mat: THREE.Material; cast: boolean; recv: boolean; geos: THREE.BufferGeometry[]; names: string[] }>();
+  const groups = new Map<string, { mat: THREE.Material; cast: boolean; recv: boolean; meshes: THREE.Mesh[]; geos: THREE.BufferGeometry[]; names: string[] }>();
   for (const m of meshes) {
     if (Array.isArray(m.material)) continue;
     const key = `${m.material.uuid}|${m.castShadow}|${m.receiveShadow}`;
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { mat: m.material, cast: m.castShadow, recv: m.receiveShadow, geos: [], names: [] }));
-    g.geos.push(normalized(m.geometry, new THREE.Matrix4().multiplyMatrices(toLocal, m.matrixWorld)));
+    if (!g) groups.set(key, (g = { mat: m.material, cast: m.castShadow, recv: m.receiveShadow, meshes: [], geos: [], names: [] }));
+    g.meshes.push(m);
     g.names.push(m.name);
+  }
+  for (const g of groups.values()) {
+    const uv1 = g.meshes.some((m) => m.geometry.attributes.uv1);
+    g.geos = g.meshes.map((m) => normalized(m.geometry, new THREE.Matrix4().multiplyMatrices(toLocal, m.matrixWorld), uv1));
   }
   let made = 0;
   for (const g of groups.values()) {
@@ -34,6 +39,7 @@ function mergeInto(target: THREE.Object3D, meshes: THREE.Mesh[], toLocal: THREE.
     if (!merged) continue;
     const mesh = new THREE.Mesh(merged, g.mat);
     mesh.name = `MERGED_${g.mat.name || 'mat'}_${made}`;
+    if ((g.mat as THREE.ShadowMaterial).isShadowMaterial) mesh.renderOrder = 1; // shadow overlays (baked lighting) after the surface under them
     mesh.castShadow = g.cast;
     mesh.receiveShadow = g.recv;
     mesh.userData.mergedFrom = g.names;
