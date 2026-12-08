@@ -59,7 +59,8 @@ export function buildWorldXml(meta: SceneMeta, robot?: RobotXml) {
           })}/>`,
         )
         .join('\n      ');
-      return `<body ${attrs({ name: propBodyName(i), pos: v3(p.pos), quat: quat(p.quat) })}>
+      // things put away in cupboards start asleep: they cost nothing until something touches them
+      return `<body ${attrs({ name: propBodyName(i), pos: v3(p.pos), quat: quat(p.quat), sleep: p.kind === 'item' ? 'init' : undefined })}>
       <freejoint/>
       ${geoms}
     </body>`;
@@ -109,7 +110,10 @@ export function buildWorldXml(meta: SceneMeta, robot?: RobotXml) {
     impratio: MUJOCO.impratio,
     noslip_iterations: MUJOCO.noslipIterations,
     integrator: 'implicitfast',
-  })}/>
+    sleep_tolerance: MUJOCO.sleepTolerance,
+  })}>
+    <flag sleep="enable"/>
+  </option>
   <size memory="64M"/>
   ${robot?.assets ? `<asset>\n    ${robot.assets}\n  </asset>` : ''}
   <worldbody>

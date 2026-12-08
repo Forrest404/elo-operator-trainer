@@ -144,6 +144,21 @@ describe('Kitchen doors and drawers (MuJoCo)', () => {
     }
   });
 
+  it('cupboard items start asleep (no cost), and wake when moved or knocked', async () => {
+    const { w, props } = await setup();
+    run(w, 0.5);
+    expect(w.data.ncon).toBe(0); // nothing touching anything is being solved
+    const plate = props.find((p) => p.label === 'Dinner plate')!;
+    const t = plate.body.translation();
+    plate.body.setTranslation({ x: t.x, y: t.y + 0.3, z: t.z }, true); // lifted out by hand: must fall back
+    run(w, 1.0);
+    expect(plate.body.translation().y).toBeLessThan(t.y + 0.1);
+    const mug = props.find((p) => p.label === 'Coffee mug')!;
+    mug.body.setLinvel({ x: 0, y: 0, z: 0.5 }, true); // knocked: must move
+    run(w, 0.2);
+    expect(new THREE.Vector3().copy(mug.body.translation() as THREE.Vector3).distanceTo(mug.start.pos)).toBeGreaterThan(0.02);
+  });
+
   it('a part reports its pose so the headset can draw it', async () => {
     const { w, parts } = await setup();
     const door = part(parts, 'Back1_Door');

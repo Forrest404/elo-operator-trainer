@@ -104,6 +104,8 @@ export const MUJOCO = {
   hard: { solref: [0.004, 1], solimp: [0.95, 0.99, 0.001], torsion: 0.005, roll: 0.0001 },
   /** loose items */
   prop: { solref: [0.004, 1], solimp: [0.95, 0.99, 0.001], torsion: 0.005, roll: 0.0002, margin: 0.001 },
+  /** bodies moving slower than this (m/s or rad/s) for a while fall asleep: no cost until touched */
+  sleepTolerance: 1e-3,
   /** doors and drawers: a little rotor-like inertia keeps light parts stable; soft-ish end stops (no clang-bounce) */
   part: { armature: 0.01, solreflimit: [0.01, 1] },
   /** rubber claw pads: a little softer and grippier (dry rubber on metal/ceramic ~0.8); their friction wins over the item's */
