@@ -233,18 +233,20 @@ export const HAPTICS = {
   side: 'R' as 'L' | 'R',
   /** where the control program listens */
   url: 'http://127.0.0.1:8740',
-  /** maximum torque (motor volts) while the claw holds nothing */
-  freeVolts: 0.5,
-  /** maximum torque (motor volts) at the hardest squeeze. The motor's firmware never allows more than 3. */
-  maxVolts: 2.0,
+  /** maximum torque (motor volts) while the claw holds nothing. 0 = the motor does not push at all.
+   *  (Measured on the 2804 motor: below about 1 V its spring cannot pull the shaft back to its rest
+   *  position past the motor's notches.) */
+  freeVolts: 0,
+  /** maximum torque (motor volts) at the hardest squeeze. 3 is the most the motor's firmware allows. */
+  maxVolts: 3.0,
   /** squeeze (0..1) below this counts as nothing: a jaw moving freely pushes a little on itself */
   deadband: 0.05,
-  /** smoothing time (s) of the squeeze, so the motor does not buzz */
-  smoothing: 0.03,
+  /** easing time (s) of the squeeze: the torque starts and stops changing gently instead of in jumps */
+  smoothing: 0.06,
   /** how often the control program is told the new torque (ms) */
-  sendEveryMs: 40,
+  sendEveryMs: 10,
   /** a change smaller than this (volts) is not worth sending */
-  step: 0.03,
+  step: 0.01,
   /** how long to wait before looking for the control program again when it is not running (ms) */
   retryMs: 2000,
 };

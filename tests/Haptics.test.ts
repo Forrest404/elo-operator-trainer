@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { torqueFor } from '../src/app/haptics';
+import { torqueFor, ease } from '../src/app/haptics';
 import { hapticsLink, type HapticsLink } from '../server/hapticsLink';
 
 const CFG = { url: '', freeVolts: 0.5, maxVolts: 2.0, deadband: 0.05, smoothing: 0, sendEveryMs: 5, step: 0.03, retryMs: 20 };
@@ -29,6 +29,37 @@ describe('trigger motor: torque for a squeeze', () => {
       expect(v).toBeLessThanOrEqual(2.0);
     }
     expect(torqueFor(NaN, CFG)).toBe(0.5);
+  });
+});
+
+describe('trigger motor: easing the squeeze', () => {
+  const follow = (target: number, seconds: number, time = 0.06, from = 0) => {
+    const st = { value: from, rate: 0 };
+    const out: number[] = [];
+    for (let t = 0; t < seconds; t += 0.004) out.push(ease(st, target, 0.004, time));
+    return out;
+  };
+  it('starts gently, never overshoots, and arrives exactly', () => {
+    const up = follow(1, 0.5);
+    expect(up[0], 'no jump at the start').toBeLessThan(0.01);
+    for (let i = 1; i < up.length; i++) expect(up[i]).toBeGreaterThanOrEqual(up[i - 1]);
+    expect(Math.max(...up)).toBe(1);
+    expect(up[up.length - 1]).toBe(1);
+    const biggest = Math.max(...up.map((v, i) => v - (up[i - 1] ?? 0)));
+    expect(biggest, 'no step bigger than a few percent').toBeLessThan(0.06);
+  });
+  it('gets most of the way there in about a tenth of a second', () => {
+    const up = follow(1, 0.5);
+    expect(up[Math.round(0.12 / 0.004)]).toBeGreaterThan(0.75);
+  });
+  it('eases back down the same way, to exactly the target', () => {
+    const down = follow(0, 0.5, 0.06, 1);
+    expect(down[0]).toBeGreaterThan(0.99);
+    for (let i = 1; i < down.length; i++) expect(down[i]).toBeLessThanOrEqual(down[i - 1]);
+    expect(down[down.length - 1]).toBe(0);
+  });
+  it('with no easing time it follows at once', () => {
+    expect(follow(0.7, 0.004, 0)[0]).toBe(0.7);
   });
 });
 

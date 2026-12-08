@@ -1,4 +1,4 @@
-import { smooth, torqueFor, type TorqueRange } from '../src/app/haptics';
+import { ease, torqueFor, type Eased, type TorqueRange } from '../src/app/haptics';
 
 export interface HapticsConfig extends TorqueRange {
   url: string;
@@ -30,7 +30,7 @@ const HEADERS = { 'X-Spring': '1' };
 export function hapticsLink(cfg: HapticsConfig, log: (s: string) => void): HapticsLink {
   let timer: ReturnType<typeof setInterval> | null = null;
   let busy = false;
-  let level = 0;
+  const level: Eased = { value: 0, rate: 0 };
   let levelAt = 0;
   let want = cfg.freeVolts;
   /** what the board was last told; NaN = it must be told again */
@@ -72,7 +72,8 @@ export function hapticsLink(cfg: HapticsConfig, log: (s: string) => void): Hapti
       log(on ? 'trigger motor: spring is on, the claw now sets how hard it pushes' : `trigger motor: spring is off${typeof s.fault === 'string' && s.fault ? ` (${s.fault})` : ''}. Press Start spring on its page`);
     }
     // the board forgets the torque when it restarts, and the page's slider can change it
-    if (typeof s.m === 'number' && Math.abs(s.m - sent) > cfg.step) sent = NaN;
+    // (its status is rounded and a moment old, so allow for that)
+    if (typeof s.m === 'number' && Math.abs(s.m - sent) > Math.max(cfg.step, 0.02) && Math.abs(s.m - want) > Math.max(cfg.step, 0.02)) sent = NaN;
   };
 
   const sendTorque = async () => {
@@ -116,11 +117,10 @@ export function hapticsLink(cfg: HapticsConfig, log: (s: string) => void): Hapti
     set(squeeze) {
       const now = performance.now();
       const x = Number.isFinite(squeeze) ? squeeze : 0;
-      // after a pause (first call, or back from resting) it still ramps instead of jumping
-      level = smooth(level, x, Math.min((now - levelAt) / 1000, 0.02), cfg.smoothing);
-      if (Math.abs(level - x) < 0.01) level = x; // the smoothing never quite arrives on its own
+      // after a pause (first call, or back from resting) it still eases in instead of jumping
+      ease(level, x, Math.min((now - levelAt) / 1000, 0.02), cfg.smoothing);
       levelAt = now;
-      want = torqueFor(level, cfg);
+      want = torqueFor(level.value, cfg);
       if (!timer) {
         timer = setInterval(tick, cfg.sendEveryMs);
         timer.unref?.();
@@ -130,7 +130,7 @@ export function hapticsLink(cfg: HapticsConfig, log: (s: string) => void): Hapti
     rest() {
       if (!timer) return;
       sleep();
-      level = 0;
+      level.value = level.rate = 0;
       want = cfg.freeVolts;
       if (!found) return;
       // one last word, even if a request is in flight: wait for it, then say it

@@ -17,8 +17,35 @@ export function torqueFor(squeeze: number, c: TorqueRange): number {
   return c.freeVolts + (c.maxVolts - c.freeVolts) * held;
 }
 
-/** One step of a simple low-pass: `prev` moves towards `x` with time constant `tau` (s). */
-export function smooth(prev: number, x: number, dt: number, tau: number): number {
-  if (!(tau > 0) || !(dt > 0)) return x;
-  return prev + (x - prev) * (1 - Math.exp(-dt / tau));
+/** A value being eased towards a target: where it is and how fast it is moving. */
+export interface Eased {
+  value: number;
+  rate: number;
+}
+
+/**
+ * One step of a critically damped follower: `st.value` moves towards `target`, starting and stopping
+ * gently (no sudden change of speed), never overshooting, and landing exactly on the target.
+ * `time` (s) is roughly how long it lags a steady ramp; most of a step is done in twice that.
+ */
+export function ease(st: Eased, target: number, dt: number, time: number): number {
+  if (!(time > 0) || !(dt > 0)) {
+    st.value = target;
+    st.rate = 0;
+    return target;
+  }
+  const w = 2 / time;
+  const x = w * dt;
+  const decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+  const gap = st.value - target;
+  const temp = (st.rate + w * gap) * dt;
+  st.rate = (st.rate - w * temp) * decay;
+  let v = target + (gap + temp) * decay;
+  // never past the target, and stop on it once close enough not to matter
+  if ((gap > 0) !== (v - target > 0) || Math.abs(v - target) < 0.002) {
+    v = target;
+    st.rate = 0;
+  }
+  st.value = v;
+  return v;
 }

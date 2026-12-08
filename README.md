@@ -105,9 +105,9 @@ holding the object. It works whenever your laptop does the physics (both ways ab
 2. On the page it opens, press **Start spring**. The trainer never starts or stops the motor itself.
 3. Start the trainer as above. Its window prints `trigger motor: spring is on` when it has found the motor.
 
-The trainer only changes the motor's maximum torque: light while the claw is empty, up to the hardest
-when the trigger is fully pressed on an object. It goes back to light when the headset disconnects. The
-settings (which claw, how light, how hard) are under `HAPTICS` in `src/config.ts`. Without the motor
+The trainer only changes the motor's maximum torque: none while the claw is empty, up to the hardest
+(3 V) when the trigger is fully pressed on an object. It goes back to none when the headset disconnects.
+The settings (which claw, how light, how hard) are under `HAPTICS` in `src/config.ts`. Without the motor
 nothing changes: the trainer prints one line saying it was not found and carries on.
 
 ## The drill
