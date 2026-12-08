@@ -46,7 +46,8 @@ fast. The laptop and the headset must be on the same Wi-Fi.
    npm run mac
    ```
 3. Find the line that starts with `Network:` in the terminal. It shows an address like
-   `https://192.168.1.20:5173/`. Yours will have different numbers.
+   `https://192.168.1.20:5173/`. Yours will have different numbers. If there are two such lines, use the
+   one that does not start with `127`.
 4. Put on the headset, open the Quest browser and type in that address.
 5. The browser warns about the certificate. Choose **Advanced**, then continue to the page. (The warning
    appears because the page comes from your own laptop.)
