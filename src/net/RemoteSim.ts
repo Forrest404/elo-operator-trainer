@@ -8,7 +8,8 @@ import { showPart, viewParts, type ViewPart } from '../physics/parts';
 import { LOST_AFTER_MS, PROP_STRIDE, type ClientMsg, type Pose, type ServerMsg, type StateMsg } from './protocol';
 import type { Side } from '../robot/ArmIK';
 
-export type LinkStatus = 'connecting' | 'ok' | 'lost' | 'busy';
+/** 'mismatch': the Mac has a different kitchen loaded than this page, so nothing it sends can be shown */
+export type LinkStatus = 'connecting' | 'ok' | 'lost' | 'busy' | 'mismatch';
 
 /**
  * The headset's side of "physics on the Mac": sends the operator's input, receives snapshots and
@@ -29,6 +30,7 @@ export class RemoteSim {
   private next: StateMsg | null = null;
   private arrived = 0;
   private busy = false;
+  private mismatch = false;
 
   constructor(kitchen: THREE.Object3D, robotModel: THREE.Object3D, propRoot: THREE.Object3D, private out: (data: string) => void) {
     const meta = readSceneMeta(kitchen);
@@ -66,15 +68,19 @@ export class RemoteSim {
     }
     if (m.t === 'hello') {
       this.busy = false;
+      // things are matched to the Mac's by position in these lists: if the lists differ, every pose
+      // would land on the wrong thing (bowls in mid air, chairs inside the table), so show none of it
       const mine = this.props.map((p) => p.name).join();
-      if (m.props.join() !== mine || (m.parts ?? []).join() !== this.parts.map((p) => p.name).join()) throw new Error('The Mac is running a different kitchen: reload the page');
+      this.mismatch = m.props.join() !== mine || (m.parts ?? []).join() !== this.parts.map((p) => p.name).join();
+      this.prev = this.next = null;
+      if (this.mismatch) return;
       // reset while we were disconnected: tell the Mac now. Otherwise adopt its count.
       if (this.epoch > m.epoch) this.post({ t: 'reset', epoch: this.epoch });
       else this.epoch = m.epoch;
       this.prev = this.next = null;
       return;
     }
-    if (m.epoch !== this.epoch) return;
+    if (this.mismatch || m.epoch !== this.epoch) return;
     this.prev = this.next ?? m;
     this.next = m;
     this.arrived = now;
@@ -127,6 +133,7 @@ export class RemoteSim {
   }
 
   status(now: number): LinkStatus {
+    if (this.mismatch) return 'mismatch';
     if (this.busy) return 'busy';
     if (!this.arrived) return 'connecting';
     return now - this.arrived > LOST_AFTER_MS ? 'lost' : 'ok';

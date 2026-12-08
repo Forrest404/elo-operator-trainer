@@ -1,13 +1,18 @@
 import { join } from 'node:path';
+import { statSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { loadGlbFile } from './loadGlb';
 import { SimHost } from './SimHost';
 import { attachSim } from './attachSim';
+import { freshHost } from './freshHost';
 
 /** Called by the Vite dev server in `npm run mac`: load the kitchen and put the simulator online. */
 export async function start(http: Server, root: string, log: (s: string) => void) {
-  const asset = (n: string) => loadGlbFile(join(root, 'public/assets', n));
-  const host = await SimHost.create(await asset('kitchen.glb'), await asset('robot.glb'));
-  attachSim(http, host, log);
+  const files = ['kitchen.glb', 'robot.glb'].map((n) => join(root, 'public/assets', n));
+  const stamp = () => files.map((f) => { const s = statSync(f); return `${s.mtimeMs}:${s.size}`; }).join();
+  // checked each time a headset connects, so a kitchen rebuilt while this runs is picked up
+  const source = freshHost(async () => SimHost.create(await loadGlbFile(files[0]), await loadGlbFile(files[1])), stamp, log);
+  await source();
+  attachSim(http, source, log);
   log('MuJoCo ready: physics runs on this Mac');
 }

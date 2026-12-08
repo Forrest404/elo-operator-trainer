@@ -5,7 +5,9 @@ import { readSceneMeta } from '../src/physics/sceneMeta';
 import { buildWorldXml } from '../src/physics/mujoco/buildWorldXml';
 import { MjWorld } from '../src/physics/mujoco/MjWorld';
 import { mjProps } from '../src/physics/mujoco/mjProps';
-import { showPart, viewParts } from '../src/physics/parts';
+import { showPart, shutParts, viewParts } from '../src/physics/parts';
+import { initRapier, createWorld } from '../src/physics/Physics';
+import { loadPhysicsFromScene } from '../src/physics/ColliderLoader';
 import { stowedItems } from '../src/render/stowed';
 
 /** Things shut away in cupboards are not drawn: nobody can see them, and the Quest has a draw-call budget. */
@@ -41,6 +43,20 @@ describe('stowed items', () => {
       expect(hidden.some((p) => p.label === label), label).toBe(true);
     }
     expect(props.find((p) => p.label === 'Apple')!.object.visible).toBe(true); // on the counter
+  });
+
+  it('hides them for good where the doors never open (the standalone engine)', async () => {
+    await initRapier();
+    const scene = kitchen.clone(true);
+    const shut = shutParts(readSceneMeta(scene));
+    const { props } = loadPhysicsFromScene(createWorld(), scene, new THREE.Group());
+    const stowed = stowedItems(shut, props);
+    stowed.update();
+    const hidden = props.filter((p) => !p.object.visible);
+    expect(hidden.length).toBeGreaterThan(30);
+    expect(hidden.every((p) => p.kind === 'item')).toBe(true);
+    expect(props.find((p) => p.label === 'Apple')!.object.visible).toBe(true);
+    expect(shut.every((v) => v.object.parent !== null && v.object.visible)).toBe(true); // the doors stay in the kitchen, drawn
   });
 
   it('shows a cupboard\'s contents when its door opens', async () => {

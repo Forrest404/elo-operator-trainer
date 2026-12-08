@@ -26,6 +26,8 @@ The Mac runs MuJoCo at 500 Hz; the headset sends your hands, head and sticks and
   `adb reverse tcp:5174 tcp:5174`, then open `http://localhost:5174` in the Quest browser.
 
 The menu shows the round-trip time. The terminal reports the simulation speed (1.00x is real time).
+If the kitchen is rebuilt while this runs, the Mac reloads it the next time a headset connects. If the
+menu says the Mac has a different kitchen loaded, restart `npm run mac` and reload the page.
 One headset drives at a time. This mode needs the Mac; the hosted/offline app still runs on its own.
 
 ## Controls (Quest Touch controllers)
@@ -68,6 +70,8 @@ Without a headset, Meta's WebXR emulator (IWER) is installed automatically so **
      and sky (about 200 MB, once).
   2. `Blender -b --factory-startup --python blender/build_kitchen.py` builds the room, the cabinets with
      their doors and drawers, the contents and the colliders, and exports an unlit `kitchen.glb`.
+     Then `Blender -b blender/kitchen.blend --python blender/check_overlaps.py` must print `OVERLAPS 0`:
+     it lists faces of two objects that lie in the same plane, which shimmer in the headset.
   3. `Blender -b blender/kitchen.blend --python blender/bake_kitchen.py` bakes the lighting with Cycles
      (`--quick` for a fast low-quality check), writes `public/assets/lightmaps/` and re-exports
      `kitchen.glb`. It also renders `blender/renders/ref_*.png`: open the app with `?view=spawn`

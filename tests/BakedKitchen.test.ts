@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { loadGlb } from './helpers/assets';
+import { fixedCastNoShadows } from '../src/render/shadows';
 
 /** The baked lighting written by blender/bake_kitchen.py, and the Quest budget for the kitchen. */
 const ASSETS = resolve(__dirname, '../public/assets');
@@ -51,6 +52,28 @@ describe('baked kitchen lighting', () => {
     });
     expect(missing).toEqual([]);
     expect(baked).toBeGreaterThan(300);
+  });
+
+  it('nothing fixed casts a live shadow (its shadows are baked): not even unbaked glass, such as the fridge shelves', () => {
+    const scene = kitchen.clone(true);
+    scene.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = true) : 0)); // as the app loads it
+    fixedCastNoShadows(scene);
+    const fixedCasters: string[] = [];
+    let glassShelves = 0;
+    let loose = 0;
+    scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      if (inProp(m)) {
+        if (m.castShadow) loose++;
+        return;
+      }
+      if ((m.material as THREE.Material).name === 'Shelf_Glass') glassShelves++;
+      if (m.castShadow) fixedCasters.push(m.name);
+    });
+    expect(glassShelves).toBeGreaterThan(0);
+    expect(fixedCasters).toEqual([]);
+    expect(loose).toBeGreaterThan(50); // loose things still cast
   });
 
   it('fits the Quest budget: under 500k triangles and a glb under 40 MB', () => {

@@ -115,6 +115,25 @@ describe('physics on the Mac, shown on the headset', () => {
     expect(view.object.quaternion.angleTo(closed)).toBeLessThan(0.01);
   });
 
+  it('a Mac running a different kitchen is refused: nothing is drawn from it, and the link says so', async () => {
+    const { sim, host, deliver } = await pair();
+    const before = sim.props.map((p) => p.object.position.clone());
+    const hello = host.hello() as Extract<ServerMsg, { t: 'hello' }>;
+    deliver({ ...hello, props: hello.props.slice(0, 14) }); // an older kitchen with fewer things in it
+    const snap = host.snapshot();
+    const stale = { ...snap, props: snap.props.slice(0, 14 * (snap.props.length / hello.props.length)) };
+    deliver(stale);
+    deliver(stale);
+    sim.frame(100);
+    expect(sim.status(100)).toBe('mismatch');
+    sim.props.forEach((p, i) => {
+      expect(Number.isNaN(p.object.position.x), p.name).toBe(false);
+      expect(p.object.position.distanceTo(before[i]), p.name).toBe(0);
+    });
+    deliver(hello); // the Mac reloaded the right kitchen
+    expect(sim.status(100)).not.toBe('mismatch');
+  });
+
   it('holds still when the headset stops sending', async () => {
     const { host, run } = await pair();
     run(1, forward());

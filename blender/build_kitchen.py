@@ -271,14 +271,16 @@ def drawer(fr, name, x0, x1, z0, z1, yback, front_mat, inner_x0, inner_x1, box_d
     pull_bar(name, ((x0 + x1) / 2, yback - thick - 0.03, z0 + h * 0.55), 0.16, part)
     ix, iw = (inner_x0 + inner_x1) / 2, inner_x1 - inner_x0
     yb0, yb1 = yback + 0.004, yback + 0.004 + box_depth
-    for nm, dims, cc in (
-        ('Bottom', (iw, box_depth, t), (ix, (yb0 + yb1) / 2, bz + t / 2)),
-        ('SideL', (t, box_depth, box_h), (inner_x0 + t / 2, (yb0 + yb1) / 2, bz + box_h / 2)),
-        ('SideR', (t, box_depth, box_h), (inner_x1 - t / 2, (yb0 + yb1) / 2, bz + box_h / 2)),
-        ('Back', (iw, t, box_h), (ix, yb1 - t / 2, bz + box_h / 2)),
-        ('Inner', (iw, t, box_h), (ix, yb0 + t / 2, bz + box_h / 2)),
+    # (name, collider size, centre, drawn size): drawn with butt joints (ends between the sides, bottom
+    # inside the four walls) so no two panels have faces in the same plane
+    for nm, dims, cc, drawn in (
+        ('Bottom', (iw, box_depth, t), (ix, (yb0 + yb1) / 2, bz + t / 2), (iw - 2 * t, box_depth - 2 * t, t)),
+        ('SideL', (t, box_depth, box_h), (inner_x0 + t / 2, (yb0 + yb1) / 2, bz + box_h / 2), None),
+        ('SideR', (t, box_depth, box_h), (inner_x1 - t / 2, (yb0 + yb1) / 2, bz + box_h / 2), None),
+        ('Back', (iw, t, box_h), (ix, yb1 - t / 2, bz + box_h / 2), (iw - 2 * t, t, box_h)),
+        ('Inner', (iw, t, box_h), (ix, yb0 + t / 2, bz + box_h / 2), (iw - 2 * t, t, box_h)),
     ):
-        parent(box(f'{name}_{nm}', dims, cc, M['carcass'], PA), part)
+        parent(box(f'{name}_{nm}', drawn or dims, cc, M['carcass'], PA), part)
         col_box(f'{name}_{nm}', cc, dims, part, friction=0.6)
     return fr.add(part), (ix, (yb0 + yb1) / 2, bz + t, iw - 2 * t, box_depth - 2 * t)
 
@@ -287,16 +289,18 @@ def carcass(fr, name, x0, x1, z0, z1, y0, y1, shelves=(), mat=None, t=0.018, bac
     """Static open-front box (sides, bottom, top, back, shelves) with colliders."""
     mat = mat or M['carcass']
     cx, cy, w, d, h = (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0, z1 - z0
-    panels = [('SideL', (t, d, h), (x0 + t / 2, cy, z0 + h / 2)), ('SideR', (t, d, h), (x1 - t / 2, cy, z0 + h / 2)),
-              ('Bottom', (w, d, t), (cx, cy, z0 + t / 2))]
+    # (name, size, centre, how much narrower the drawn panel is than its collider): the top and bottom
+    # are drawn between the sides, so no two panels have faces in the same plane (they would shimmer)
+    panels = [('SideL', (t, d, h), (x0 + t / 2, cy, z0 + h / 2), 0), ('SideR', (t, d, h), (x1 - t / 2, cy, z0 + h / 2), 0),
+              ('Bottom', (w, d, t), (cx, cy, z0 + t / 2), 2 * t)]
     if top:
-        panels.append(('Top', (w, d, t), (cx, cy, z1 - t / 2)))
+        panels.append(('Top', (w, d, t), (cx, cy, z1 - t / 2), 2 * t))
     if back:
-        panels.append(('Back', (w - 2 * t, t, h - 2 * t), (cx, y1 - t / 2, z0 + h / 2)))
+        panels.append(('Back', (w - 2 * t, t, h - 2 * t), (cx, y1 - t / 2, z0 + h / 2), 0))
     for k, z in enumerate(shelves):
-        panels.append((f'Shelf{k}', (w - 2 * t - 0.002, d - t - 0.02, t), (cx, (y0 + 0.02 + y1 - t) / 2, z + t / 2)))
-    for nm, dims, c in panels:
-        fr.add(box(f'{name}_{nm}', dims, c, mat, K), col_box(f'{name}_{nm}', c, dims, friction=0.55))
+        panels.append((f'Shelf{k}', (w - 2 * t - 0.002, d - t - 0.02, t), (cx, (y0 + 0.02 + y1 - t) / 2, z + t / 2), 0))
+    for nm, dims, c, inset in panels:
+        fr.add(box(f'{name}_{nm}', (dims[0] - inset, dims[1], dims[2]), c, mat, K), col_box(f'{name}_{nm}', c, dims, friction=0.55))
 
 
 # ---------------- items ----------------
@@ -388,12 +392,17 @@ def jar(x, y, z, fill, label, name, h=0.18, r=0.05):
     return o
 
 
-def carton(x, y, z, size, mats, label, name, mass):
+def carton(x, y, z, size, mats, label, name, mass, gable=True):
+    """A drinks carton with a folded top (gable), or a plain pack (egg box, butter)."""
     w, d, h = size
-    o = box(name, (w, d, h * 0.82), (x, y, z + h * 0.41), M[mats[0]], P, bevel=0.002)
-    band = box(f'{name}_Band', (w + 0.002, d + 0.002, h * 0.3), (x, y, z + h * 0.45), M[mats[1]], P)
-    roof = box(f'{name}_Roof', (w, d * 0.7, h * 0.18), (x, y, z + h * 0.91), M[mats[0]], P, rot=(D(90), 0, 0))
-    parent(band, o); parent(roof, o)
+    if gable:
+        o = box(name, (w, d, h * 0.82), (x, y, z + h * 0.41), M[mats[0]], P, bevel=0.002)
+        band = box(f'{name}_Band', (w + 0.002, d + 0.002, h * 0.3), (x, y, z + h * 0.45), M[mats[1]], P)
+        # the folded top: a fin standing on the body, a little narrower so it shares no face with it
+        roof = box(f'{name}_Roof', (w - 0.006, d * 0.18, h * 0.18), (x, y, z + h * 0.91), M[mats[0]], P)
+        parent(band, o); parent(roof, o)
+    else:
+        o = box(name, (w, d, h), (x, y, z + h / 2), M[mats[0]], P, bevel=0.004)
     dyn(o, mass, 0.6, 0.05, 'item', label)
     col_box(name[5:], (x, y, z + h / 2), (w, d, h), o)
     return o
@@ -453,11 +462,12 @@ def banana(x, y, z):
 
 
 # ---------------- Poly Haven models ----------------
-def ph_model(asset, name, loc, col=K, rot_z=0.0, scale=1.0, height=None, max_tris=2500):
+def ph_model(asset, name, loc, col=K, rot_z=0.0, scale=1.0, height=None, max_tris=None):
     """Import a Poly Haven glTF model as one object, standing with its base centred at loc.
     `height` rescales it to that height (m). Returns the object and its size (x, y, z).
-    Scans are dense (one plant pot is 59k triangles): each part is decimated to at most `max_tris`
-    for the Quest, except leaf cards, which a decimator would shred."""
+    `max_tris` simplifies each part of a dense, smooth scan (one plant pot is 59k triangles) to that
+    many triangles. Never for woven or slatted things (the basket): simplifying shreds them. Leaf
+    cards are always left alone."""
     path_dir = os.path.join(PH_DIR, 'models', asset)
     path = next(os.path.join(path_dir, f) for f in os.listdir(path_dir) if f.endswith('.gltf'))
     before = set(bpy.data.objects)
@@ -474,7 +484,7 @@ def ph_model(asset, name, loc, col=K, rot_z=0.0, scale=1.0, height=None, max_tri
     for m in meshes:
         tris = sum(len(p.vertices) - 2 for p in m.data.polygons)
         leafy = any('leaves' in (s.material.name if s.material else '') for s in m.material_slots)
-        if tris > max_tris and not leafy:
+        if max_tris and tris > max_tris and not leafy:
             mod = m.modifiers.new('Decimate', 'DECIMATE')
             mod.ratio = max_tris / tris
             mod.use_collapse_triangulate = True
@@ -494,6 +504,7 @@ def ph_model(asset, name, loc, col=K, rot_z=0.0, scale=1.0, height=None, max_tri
         v.co = Vector(((v.co.x - (lo[0] + hi[0]) / 2) * s, (v.co.y - (lo[1] + hi[1]) / 2) * s, (v.co.z - lo[2]) * s))
     o.name = o.data.name = name
     o.location = loc
+    o.rotation_mode = 'XYZ'  # the glTF importer leaves objects in quaternion mode, where the next line does nothing
     o.rotation_euler = (0, 0, rot_z)
     link(o, col)
     size = (hi - lo) * s
@@ -502,8 +513,8 @@ def ph_model(asset, name, loc, col=K, rot_z=0.0, scale=1.0, height=None, max_tri
     return o, size
 
 
-def ph_static(asset, name, loc, rot_z=0.0, height=None, collide='box'):
-    o, size = ph_model(asset, name, loc, rot_z=rot_z, height=height)
+def ph_static(asset, name, loc, rot_z=0.0, height=None, collide='box', max_tris=None):
+    o, size = ph_model(asset, name, loc, rot_z=rot_z, height=height, max_tris=max_tris)
     c = (loc[0], loc[1], loc[2] + size[2] / 2)
     if collide == 'box':
         col_box(name, c, tuple(size), rot_z=0.0)
@@ -534,22 +545,28 @@ solid('Wall_Front_B', (X1 + 0.7, 0.1, H), ((-0.7 + X1) / 2, Y0 - 0.05, H / 2), M
 solid('Wall_Front_Top', (0.9, 0.1, H - 2.1), (-1.15, Y0 - 0.05, (2.1 + H) / 2), M['wall'], bevel=0, collide=False)
 col_box('Wall_Front', (0, Y0 - 0.1, H / 2), (W, 0.2, H))
 solid('Door', (0.88, 0.04, 2.08), (-1.15, Y0 - 0.12, 1.04), M['white_cab'], collide=False)
-for nm, dims, c in (('Door_ArchL', (0.05, 0.14, 2.12), (-1.62, Y0 - 0.03, 1.06)), ('Door_ArchR', (0.05, 0.14, 2.12), (-0.68, Y0 - 0.03, 1.06)),
-                    ('Door_ArchT', (1.0, 0.14, 0.05), (-1.15, Y0 - 0.03, 2.125))):
+for nm, dims, c in (('Door_ArchL', (0.06, 0.015, 2.16), (-1.63, Y0 + 0.0075, 1.08)), ('Door_ArchR', (0.06, 0.015, 2.16), (-0.67, Y0 + 0.0075, 1.08)),
+                    ('Door_ArchT', (0.9, 0.015, 0.06), (-1.15, Y0 + 0.0075, 2.13))):
     solid(nm, dims, c, M['frame'], collide=False)
 cyl('Door_Handle', 0.009, 0.14, (-0.8, Y0 - 0.08, 1.0), M['steel'], K, axis='X', verts=16)
 # skirting
-for nm, dims, c in (('Skirt_L', (0.015, Dp, 0.08), (X0 + 0.0075, 0, 0.04)), ('Skirt_R', (0.015, Dp, 0.08), (X1 - 0.0075, 0, 0.04)),
-                    ('Skirt_F', (W, 0.015, 0.08), (0, Y0 + 0.0075, 0.04))):
+SKL = -0.3 - Y0  # the left wall's skirting stops where the left run of cabinets starts (y = -0.3)
+for nm, dims, c in (('Skirt_L', (0.015, SKL, 0.08), (X0 + 0.0075, Y0 + SKL / 2, 0.04)), ('Skirt_R', (0.015, Dp, 0.08), (X1 - 0.0075, 0, 0.04)),
+                    ('Skirt_FA', (-1.66 - X0 - 0.015, 0.015, 0.08), ((X0 + 0.015 - 1.66) / 2, Y0 + 0.0075, 0.04)),
+                    ('Skirt_FB', (X1 - 0.015 + 0.64, 0.015, 0.08), ((-0.64 + X1 - 0.015) / 2, Y0 + 0.0075, 0.04))):
     solid(nm, dims, c, M['white_cab'], collide=False)
 # window
-for nm, dims, c in (('Win_Sill', (1.02, 0.18, 0.04), (-0.9, Y1 - 0.03, WZ0 - 0.02)),
-                    ('Win_FrameL', (0.05, 0.1, 1.0), (WX0 + 0.025, Y1 + 0.03, 1.6)),
-                    ('Win_FrameR', (0.05, 0.1, 1.0), (WX1 - 0.025, Y1 + 0.03, 1.6)),
-                    ('Win_FrameT', (0.9, 0.1, 0.05), (-0.9, Y1 + 0.03, WZ1 - 0.025)),
-                    ('Win_Mullion', (0.035, 0.08, 0.95), (-0.9, Y1 + 0.03, 1.6))):
+SILL_Z = WZ0 + 0.01  # top of the sill, 1 cm proud of the wall below the opening
+WCX = (WX0 + WX1) / 2
+for nm, dims, c in (('Win_Sill', (WX1 - WX0 + 0.12, 0.18, 0.04), (WCX, Y1 - 0.03, SILL_Z - 0.02)),
+                    ('Win_FrameL', (0.05, 0.06, WZ1 - SILL_Z), (WX0 + 0.025, Y1 + 0.04, (SILL_Z + WZ1) / 2)),
+                    ('Win_FrameR', (0.05, 0.06, WZ1 - SILL_Z), (WX1 - 0.025, Y1 + 0.04, (SILL_Z + WZ1) / 2)),
+                    ('Win_FrameT', (WX1 - WX0 - 0.1, 0.06, 0.05), (WCX, Y1 + 0.04, WZ1 - 0.025)),
+                    ('Win_Mullion', (0.035, 0.04, WZ1 - 0.05 - SILL_Z), (WCX, Y1 + 0.04, (SILL_Z + WZ1 - 0.05) / 2))):
     solid(nm, dims, c, M['frame'], collide=False)
-box('Win_Glass', (0.85, 0.006, 0.95), (-0.9, Y1 + 0.04, 1.6), M['glass'], K)
+PANE = (WX1 - WX0 - 0.1 - 0.035) / 2  # one pane each side of the mullion
+for k, sgn in enumerate((-1, 1)):
+    box(f'Win_Glass_{k}', (PANE, 0.006, WZ1 - 0.05 - SILL_Z), (WCX + sgn * (0.0175 + PANE / 2), Y1 + 0.04, (SILL_Z + WZ1 - 0.05) / 2), M['glass'], K)
 box('Win_View', (2.6, 0.01, 1.8), (-0.9, Y1 + 0.9, 1.5), M['sky'], K)
 # recessed ceiling downlights
 for i, (x, y) in enumerate([(-1.5, -1.0), (1.5, -1.0), (-1.5, 1.4), (1.5, 1.4), (0.3, -0.3), (-2.3, 0.6)]):
@@ -650,8 +667,8 @@ def worktop(fr, prefix, length, sink=None, cooktop=None):
                col_box(f'{prefix}_Spout', (sx, -0.16, TZ + 0.36), (0.03, 0.22, 0.04)))
     if cooktop is not None:
         fr.add(box(f'{prefix}_Cooktop', (0.58, 0.5, 0.006), (cooktop, -0.3, TZ + 0.022), M['black_glass'], K, bevel=0.002))
-        for j, (dx, dy, r) in enumerate(((-0.14, -0.15, 0.09), (0.14, -0.15, 0.07), (-0.14, -0.42 + 0.27, 0.07), (0.14, -0.42 + 0.27, 0.09))):
-            fr.add(cyl(f'{prefix}_Ring_{j}', r, 0.001, (cooktop + dx, -0.3 + dy + 0.1, TZ + 0.0255), M['black_steel'], K, verts=48))
+        for j, (dx, dy, r) in enumerate(((-0.14, -0.12, 0.09), (0.14, -0.12, 0.07), (-0.14, 0.12, 0.07), (0.14, 0.12, 0.09))):
+            fr.add(cyl(f'{prefix}_Ring_{j}', r, 0.001, (cooktop + dx, -0.3 + dy, TZ + 0.0255), M['black_steel'], K, verts=48))
 
 
 def base_run(prefix, origin, rot, length, sink=None, cooktop=None, blind=0.0, top_extra=0.0, end_filler=0.0):
@@ -689,15 +706,24 @@ BACK_O, BACK_LEN = (X0, Y1, 0), 4.85   # x -3 .. 1.85
 BACK_UNIT = (BACK_LEN - 0.68) / 7     # 7 units after the blind corner
 SINK = (0.68 + BACK_UNIT * 2.5, 0.52, 0.42)  # centred on the 3rd unit: local x, width, depth -> world x -0.83
 COOK = 0.68 + BACK_UNIT * 5.5               # centred on the 6th unit -> world x 0.96
-# the back run's first 0.68 m is a blind corner behind the left run
-back = base_run('Back', BACK_O, 0.0, BACK_LEN, sink=SINK, cooktop=COOK, blind=0.68)
+# the fridge stands at the end of the back run (in the run's frame: x from the left wall)
+FX0, FX1 = 1.92 - X0, 2.82 - X0
+FRIDGE_GAP = FX0 - 0.008 - BACK_LEN  # between the last unit and the fridge's steel side
+# the back run's first 0.68 m is a blind corner behind the left run; its worktop runs on to the fridge
+back = base_run('Back', BACK_O, 0.0, BACK_LEN, sink=SINK, cooktop=COOK, blind=0.68, top_extra=FRIDGE_GAP)
+# a fixed filler strip closes the gap below the worktop, as in a fitted kitchen
+_c = (BACK_LEN + FRIDGE_GAP / 2, YB - 0.0095, (CZ0 + CZ1) / 2)
+_d = (FRIDGE_GAP - 0.003, 0.019, CZ1 - CZ0 - 0.004)
+back.add(box('Back_FridgeFiller', _d, _c, M['front'], K, bevel=0.001), col_box('Back_FridgeFiller', _c, _d))
+back.add(box('Back_FridgeKick', (FRIDGE_GAP, DEPTH - 0.08, CZ0), (BACK_LEN + FRIDGE_GAP / 2, -DEPTH / 2 + 0.03, CZ0 / 2), M['kick'], K))
 # along +Y from y=-0.3 to the back run's front (1.9); local x -> world +Y, front (local -Y) -> world +X.
 # Its last 10 cm is a fixed filler, so its drawers slide out clear of the back run's handles.
 LEFT_LEN = 2.2
 left = base_run('Left', (X0, -0.3, 0), D(90), LEFT_LEN, end_filler=0.1, top_extra=-0.02)
 left.done()
 # backsplash tiles
-solid('Backsplash', (BACK_LEN, 0.01, 0.55), (X0 + BACK_LEN / 2, Y1 - 0.005, 0.9 + 0.275), M['tiles'], bevel=0, collide=False)
+for nm, xa, xb, top in (('Backsplash_A', X0 + 0.01, WX0, 1.45), ('Backsplash_W', WX0, WX1, SILL_Z - 0.04), ('Backsplash_B', WX1, X0 + BACK_LEN + FRIDGE_GAP, 1.45)):
+    solid(nm, (xb - xa, 0.01, top - 0.9), ((xa + xb) / 2, Y1 - 0.005, (0.9 + top) / 2), M['tiles'], bevel=0, collide=False)
 solid('Backsplash_L', (0.01, 2.2, 0.55), (X0 + 0.005, 0.8, 0.9 + 0.275), M['tiles'], bevel=0, collide=False)
 
 # ================= WALL CABINETS (in the back run's frame: x from the left wall, y from the back wall) =================
@@ -724,12 +750,11 @@ back.add(box('Hood_Canopy', (0.6, 0.45, 0.08), (COOK, -0.225, 1.55), M['steel'],
          col_box('Hood', (COOK, -0.225, 1.55), (0.6, 0.45, 0.08)))
 
 # ================= FRIDGE (built in the back run's frame) =================
-FX0, FX1 = 1.92 - X0, 2.82 - X0
 FD = 0.68
 carcass(back, 'Fridge', FX0, FX1, 0.0, 1.84, -FD, 0.0, shelves=(0.70, 1.1, 1.45), mat=M['white_plastic'], t=0.03)
 for side, x in (('L', FX0 - 0.004), ('R', FX1 + 0.004)):  # steel cladding
-    back.add(box(f'Fridge_Clad{side}', (0.008, FD + 0.04, 1.85), (x, -FD / 2 + 0.02, 0.925), M['steel'], K, bevel=0.002))
-back.add(box('Fridge_CladTop', (FX1 - FX0 + 0.016, FD + 0.04, 0.01), ((FX0 + FX1) / 2, -FD / 2 + 0.02, 1.85), M['steel'], K))
+    back.add(box(f'Fridge_Clad{side}', (0.008, FD, 1.86), (x, -FD / 2, 0.93), M['steel'], K, bevel=0.002))
+back.add(box('Fridge_CladTop', (FX1 - FX0, FD - 0.004, 0.01), ((FX0 + FX1) / 2, -FD / 2, 1.848), M['steel'], K))
 for k, z in enumerate((1.1, 1.45)):  # glass shelves on top of the white ones
     back.add(box(f'Fridge_Glass{k}', (FX1 - FX0 - 0.07, FD - 0.1, 0.006), ((FX0 + FX1) / 2, -FD / 2 - 0.01, z + 0.033), M['shelf_glass'], K))
 back.add(box('Fridge_Light', (0.2, 0.02, 0.006), ((FX0 + FX1) / 2, -0.3, 1.80), M['light'], K))
@@ -787,9 +812,9 @@ def chair(i, x, y, facing):
         parts.append(cyl(f'CHAIR_{i}_Leg{j}', 0.014, 0.44, (x + dx, y + dy, 0.22), M['black_steel'], P, verts=12))
         col_cyl(f'CHAIR_{i}_Leg{j}', (x + dx, y + dy, 0.22), 0.016, 0.44, seat, friction=0.6)
     by = y - facing * 0.2
-    parts.append(tex_uv(box(f'CHAIR_{i}_Back', (0.42, 0.025, 0.36), (x, by, 0.72), M['oak'], P, bevel=0.004)))
-    parts.append(box(f'CHAIR_{i}_PostL', (0.025, 0.025, 0.45), (x - 0.19, by, 0.69), M['black_steel'], P))
-    parts.append(box(f'CHAIR_{i}_PostR', (0.025, 0.025, 0.45), (x + 0.19, by, 0.69), M['black_steel'], P))
+    parts.append(tex_uv(box(f'CHAIR_{i}_Back', (0.39, 0.016, 0.32), (x, by, 0.74), M['oak'], P, bevel=0.003)))
+    parts.append(box(f'CHAIR_{i}_PostL', (0.025, 0.025, 0.45), (x - 0.2075, by, 0.695), M['black_steel'], P, bevel=0.002))
+    parts.append(box(f'CHAIR_{i}_PostR', (0.025, 0.025, 0.45), (x + 0.2075, by, 0.695), M['black_steel'], P, bevel=0.002))
     col_box(f'CHAIR_{i}_Seat', (x, y, 0.455), (0.44, 0.44, 0.03), seat)
     col_box(f'CHAIR_{i}_Back', (x, by, 0.72), (0.42, 0.03, 0.42), seat)
     for p_ in parts:
@@ -803,7 +828,7 @@ chair(3, TX + 0.35, TY + 0.62, -1)
 
 # ================= PEDAL BIN (static, open lid) =================
 BX, BY, BR, BH = X0 + 0.25, -0.75, 0.16, 0.62
-hollow('Bin_Shell', BR, BR, BH, 0.0015, (BX, BY, 0.0), M['steel'], K, verts=48)
+hollow('Bin_Shell', BR, BR, BH - 0.05, 0.0015, (BX, BY, 0.05), M['steel'], K, verts=48)  # stands on the base
 cyl('Bin_Base', BR + 0.004, 0.05, (BX, BY, 0.025), M['black_plastic'], K, verts=48)
 hollow('Bin_Liner', BR - 0.004, BR - 0.002, BH - 0.03, 0.001, (BX, BY, 0.015), M['black_plastic'], K, verts=40)
 box('Bin_Pedal', (0.1, 0.06, 0.012), (BX + BR + 0.02, BY, 0.03), M['black_plastic'], K, bevel=0.003)
@@ -842,7 +867,7 @@ z = empty('ZONE_Sink', (sx_w, Y1 - 0.33, 0.78), PH, size=0.1, display='CUBE')
 z['hx'], z['hy'], z['hz'] = SINK[1] / 2, 0.11, SINK[2] / 2
 
 # ================= DECOR (static, scanned) =================
-cyl('Kettle_Body', 0.075, 0.2, (0.25, Y1 - 0.25, 1.0), M['steel'], K, verts=40, bevel=0.01, r2=0.065)
+cyl('Kettle_Body', 0.075, 0.18, (0.25, Y1 - 0.25, 1.01), M['steel'], K, verts=40, bevel=0.01, r2=0.065)  # stands on its base
 cyl('Kettle_Base', 0.085, 0.02, (0.25, Y1 - 0.25, 0.91), M['black_plastic'], K, verts=40)
 cyl('Kettle_Lid', 0.04, 0.02, (0.25, Y1 - 0.25, 1.11), M['black_plastic'], K, verts=32)
 torus('Kettle_Handle', 0.07, 0.01, (0.32, Y1 - 0.25, 1.02), M['black_plastic'], K, rot=(D(90), 0, 0))
@@ -850,16 +875,17 @@ col_cyl('Kettle', (0.25, Y1 - 0.25, 1.0), 0.08, 0.22)
 solid('Toaster', (0.28, 0.17, 0.19), (1.5, Y1 - 0.22, 0.995), M['white_cab'], bevel=0.02)
 for k in range(2):
     box(f'Toaster_Slot{k}', (0.2, 0.03, 0.004), (1.5, Y1 - 0.25 + k * 0.06, 1.091), M['black_plastic'], K)
-ph_static('potted_plant_02', 'Plant_Counter', (X0 + 0.3, 1.62, 0.9), height=0.42, collide='cyl')
+ph_static('potted_plant_02', 'Plant_Counter', (X0 + 0.3, 1.62, 0.9), height=0.42, collide='cyl', max_tris=6000)
 ph_static('potted_plant_04', 'Plant_Floor', (X0 + 0.4, Y0 + 0.4, 0.0), height=1.1, collide='cyl')  # front-left corner, clear of the table and door
 ph_static('wooden_cutting_board', 'Board_Cutting', (X0 + 0.32, 0.25, 0.9), rot_z=D(90))
-fb, fbs = ph_static('wooden_bowl_01', 'Fruit_Bowl', (X0 + 0.33, 1.05, 0.9), height=0.09, collide='cyl')
+fb, fbs = ph_static('wooden_bowl_01', 'Fruit_Bowl', (X0 + 0.33, 1.05, 0.9), height=0.09, collide='cyl', max_tris=5000)
 for k, (a, dx, dy) in enumerate((('food_apple_01', -0.04, 0.02), ('food_lime_01', 0.04, -0.03), ('food_pears_asian_01', 0.01, 0.04))):
-    ph_model(a, f'Fruit_{k}', (X0 + 0.33 + dx, 1.05 + dy, 0.92))
+    ph_model(a, f'Fruit_{k}', (X0 + 0.33 + dx, 1.05 + dy, 0.92), max_tris=3000)
 ph_static('wine_bottles_01', 'Wine_Bottles', (1.72, Y1 - 0.2, 0.9), height=0.32)
 ph_static('metal_jug', 'Utensil_Jug', (1.2, Y1 - 0.15, 0.9), height=0.2, collide='cyl')
 ph_static('all_purpose_cleaner', 'Cleaner', (X0 + SINK[0] - 0.42, Y1 - 0.12, 0.9), height=0.25, collide='cyl')
-ph_static('wicker_basket_01', 'Basket', (X1 - 0.3, 0.2, 0.0), height=0.35)
+# a shallow scan (38 x 30 x 12 cm): at 0.2 m high it is a 65 x 50 cm floor basket, long side along the wall
+ph_static('wicker_basket_01', 'Basket', (X1 - 0.3, 0.2, 0.0), rot_z=D(90), height=0.2)
 
 # ================= DRILL PROPS (counted in the score) =================
 ITOP, TTOP, LTOP = 0.90, TZt + 0.035, 0.90
@@ -909,7 +935,7 @@ for k, (fill, lab) in enumerate((('pasta', 'Pasta jar'), ('rice', 'Rice jar'), (
     jar(1.42 + k * 0.12, YW, WC_Z0 + 0.018, fill, lab, nm_('Jar'))
 
 # base cabinets: pot, pan, mixing bowls; a towel in the drawers
-pot_o, pot_sz = ph_model('pot_enamel_01', 'PROP_Pot', (0, 0, 0), col=P, height=0.14)
+pot_o, pot_sz = ph_model('pot_enamel_01', 'PROP_Pot', (0, 0, 0), col=P, height=0.14, max_tris=5000)
 spots = [s for s in CONTENT_SPOTS if s[5] == 'shelf']
 lows = [s for s in CONTENT_SPOTS if s[5] == 'low']
 pot_o.location = (lows[0][0][0], lows[0][0][1], lows[0][3])
@@ -946,8 +972,8 @@ FW = lambda lx, lz: (X0 + lx, Y1 - 0.34, lz)
 fx = (FX0 + FX1) / 2
 carton(*FW(fx - 0.25, 0.73), (0.07, 0.07, 0.24), ('carton', 'carton_blue'), 'Milk', nm_('Milk'), 1.05)
 carton(*FW(fx - 0.14, 0.73), (0.07, 0.07, 0.24), ('carton', 'carton_orange'), 'Orange juice', nm_('Juice'), 1.05)
-carton(*FW(fx + 0.1, 1.139), (0.15, 0.1, 0.07), ('egg_box', 'egg_box'), 'Eggs', nm_('Eggs'), 0.42)
-carton(*FW(fx - 0.15, 1.139), (0.12, 0.07, 0.045), ('butter', 'butter'), 'Butter', nm_('Butter'), 0.25)
+carton(*FW(fx + 0.1, 1.139), (0.15, 0.1, 0.07), ('egg_box', 'egg_box'), 'Eggs', nm_('Eggs'), 0.42, gable=False)
+carton(*FW(fx - 0.15, 1.139), (0.12, 0.07, 0.045), ('butter', 'butter'), 'Butter', nm_('Butter'), 0.25, gable=False)
 jar(*FW(fx + 0.15, 0.73), 'rice', 'Yoghurt', nm_('Yoghurt'), h=0.1, r=0.045)
 jar(*FW(fx - 0.05, 1.489), 'pasta', 'Jam', nm_('Jam'), h=0.11, r=0.04)
 

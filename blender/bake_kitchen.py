@@ -8,7 +8,9 @@ What it makes:
     the two pendants and the LED strips under the wall cabinets.
   * A second UV map ("Lightmap") on every fixed mesh and every door/drawer mesh, packed into a few
     shared atlases, and Cycles' diffuse light (direct + bounced, without the surface colour) baked
-    into them. Doors and drawers are baked shut.
+    into them. Loose things (dishes, trash, chairs) are left out, so their shadows are not burnt
+    into the table and floor. Cupboards are baked without their doors, so they are lit when opened;
+    doors and drawers get their fronts baked shut and their insides part-open.
   * public/assets/lightmaps/lm<i>.png: 8-bit sRGB, value = light / scale. The scale per atlas is in the
     glb scene extras ("lightmaps", JSON), each baked object carries extras.lightmap = atlas index.
     three.js: lightMap = the PNG on uv channel 1, lightMapIntensity = scale * pi.
@@ -17,7 +19,7 @@ What it makes:
   * public/assets/lightmaps/window.jpg: the view out of the window (shown on Win_View).
   * blender/renders/ref_*.png: Cycles reference renders to compare with the browser.
 """
-import bpy, bmesh, json, math, os, sys, time
+import bpy, bmesh, json, math, os, sys, time, warnings
 import numpy as np
 from mathutils import Matrix, Vector
 
@@ -196,12 +198,120 @@ for i, objs in enumerate(ATLASES):
     log('unwrapped atlas', i)
 
 # ---------------- bake ----------------
+# Loose things (dishes, trash, chairs) get moved, so their shadows must not be baked into the table
+# and floor: they are left out of every bake, and cast live shadows in the app instead.
+PROP_OBJS = [o for o in props.all_objects if o.type == 'MESH' and not o.hide_render]
+for o in PROP_OBJS:
+    o.hide_render = True
 # Doors and drawers open in the app, so the light baked into the cupboards must not be the dark of
-# a shut cupboard: the room and cabinets are baked with the doors and drawers left out, and the
-# doors and drawers themselves part-open (their backs then face the room, as they will when seen).
+# a shut cupboard: the room and cabinets are baked with the doors and drawers left out. The doors
+# and drawers themselves are baked twice: their fronts and handles shut (how they are nearly always
+# seen), everything else (backs, edges, drawer boxes) part-open, facing the room.
 PART_ROOTS = [o for o in parts.objects if o.name.startswith('PART_') and 'joint' in o]
 PART_OBJS = [o for o in parts.all_objects if o.type == 'MESH']
 CLOSED = {}  # kept here, not on the objects, where it would end up in the glTF extras
+
+
+def part_root_of(o):
+    while o and not (o.name.startswith('PART_') and 'joint' in o):
+        o = o.parent
+    return o
+
+
+def is_handle(o):
+    return '_Bar' in o.name or '_Post' in o.name
+
+
+def front_planes():
+    """How far out of its cabinet each door or drawer's front face lies (along its outward normal,
+    handle aside). Call with the parts shut."""
+    planes = {}
+    for o in PART_OBJS:
+        root = part_root_of(o)
+        if not root or is_handle(o):
+            continue
+        out = (root.matrix_world.to_3x3() @ Vector((0, -1, 0))).normalized()
+        d = max((o.matrix_world @ v.co).dot(out) for v in o.data.vertices)
+        planes[root.name] = max(planes.get(root.name, -1e9), d)
+    return planes
+
+
+def world_copies(objs, flags=None, planes=None):
+    """One joined world-space copy of objs (modifiers applied). Cycles bakes object by object with a
+    fixed cost each, so one copy per atlas is far faster. With `flags` (a dict filled on the first
+    call and reused on the next), every face is marked 1 if it is part of a door or drawer's front:
+    its handle, or a face on the front itself, facing out of the cabinet (`planes`: front_planes()).
+    A drawer's rear wall also faces out, but from inside the box: that is not its front."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    copies = []
+    for o in objs:
+        me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+        me.transform(o.matrix_world)
+        me.update()
+        if flags is not None:
+            if o.name not in flags:
+                root = part_root_of(o)
+                out = (root.matrix_world.to_3x3() @ Vector((0, -1, 0))).normalized() if root else Vector((0, 0, 0))
+                plane = planes.get(root.name, 1e9) if root else 1e9
+                flags[o.name] = [1 if is_handle(o) or (p.normal.dot(out) > 0.5 and p.center.dot(out) > plane - 0.03) else 0
+                                 for p in me.polygons]
+            a = me.attributes.new('front', 'INT', 'FACE')
+            a.data.foreach_set('value', flags[o.name])
+        c = bpy.data.objects.new(f'BK_{o.name}', me)
+        LIGHTS.objects.link(c)
+        copies.append(c)
+    select_only(copies)
+    bpy.ops.object.join()
+    joined = bpy.context.view_layer.objects.active
+    joined.data.uv_layers.active = joined.data.uv_layers['Lightmap']
+    return joined
+
+
+def keep_faces(obj, front):
+    """Delete the faces of a world_copies() mesh whose 'front' mark is not `front`."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    layer = bm.faces.layers.int['front']
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f[layer] != front], context='FACES')
+    bm.to_mesh(obj.data)
+    bm.free()
+
+
+def bake_into(img, mats, obj, margin):
+    for m in mats:
+        nodes = m.node_tree.nodes
+        n = nodes.get('LM_BAKE') or nodes.new('ShaderNodeTexImage')
+        n.name = 'LM_BAKE'
+        n.image = img
+        n.select = True
+        nodes.active = n
+    select_only([obj])
+    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=margin, margin_type='EXTEND',
+                        use_clear=True, target='IMAGE_TEXTURES')
+
+
+def pixels(img):
+    px = np.empty(SIZE * SIZE * 4, dtype=np.float32)
+    img.pixels.foreach_get(px)
+    return px.reshape(SIZE, SIZE, 4)
+
+
+def dilate(px, n):
+    """Grow the baked islands n texels into the empty space round them (what the bake's own margin does)."""
+    px = px.copy()
+    for _ in range(n):
+        cov = px[..., 3] > 0.5
+        acc = np.zeros_like(px[..., :3])
+        cnt = np.zeros(px.shape[:2])
+        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            c = np.roll(np.roll(cov, dy, 0), dx, 1)
+            acc += np.roll(np.roll(px[..., :3], dy, 0), dx, 1) * c[..., None]
+            cnt += c
+        grow = ~cov & (cnt > 0)
+        px[grow, :3] = acc[grow] / cnt[grow][:, None]
+        px[grow, 3] = 1.0
+    return px
+
 
 
 def pose_parts(opened):
@@ -227,46 +337,44 @@ for i, objs in enumerate(ATLASES):
     img.generated_color = (0, 0, 0, 0)
     images.append(img)
     mats = {s.material for o in objs for s in o.material_slots if s.material}
-    for m in mats:
-        nodes = m.node_tree.nodes
-        n = nodes.get('LM_BAKE') or nodes.new('ShaderNodeTexImage')
-        n.name = 'LM_BAKE'
-        n.image = img
-        n.select = True
-        nodes.active = n
-    is_parts = i == 3
-    if is_parts:
-        pose_parts(True)
-    else:
-        for o in PART_OBJS:
-            o.hide_render = True
-    # Cycles bakes object by object, with a fixed cost each: bake one joined copy of the atlas instead
-    # (modifiers applied, world space), with the originals hidden so they don't shadow the copy
-    dg = bpy.context.evaluated_depsgraph_get()
-    copies = []
-    for o in objs:
-        me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
-        me.transform(o.matrix_world)
-        c = bpy.data.objects.new(f'BK_{o.name}', me)
-        LIGHTS.objects.link(c)
-        copies.append(c)
-    select_only(copies)
-    bpy.ops.object.join()
-    joined = bpy.context.view_layer.objects.active
-    joined.data.uv_layers.active = joined.data.uv_layers['Lightmap']
-    for o in objs:
-        o.hide_render = True
     t = time.time()
-    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=max(2, SIZE // 256), margin_type='EXTEND',
-                        use_clear=True, target='IMAGE_TEXTURES')
-    for o in objs:
-        o.hide_render = False
-    if is_parts:
-        pose_parts(False)
-    else:
-        for o in PART_OBJS:
+    MARGIN_PX = max(2, SIZE // 256)
+    if i != 3:
+        # the originals are hidden so they don't shadow their copy; the doors and drawers are left out
+        joined = world_copies(objs)
+        for o in objs + PART_OBJS:
+            o.hide_render = True
+        bake_into(img, mats, joined, MARGIN_PX)
+        for o in objs + PART_OBJS:
             o.hide_render = False
-    bpy.data.objects.remove(joined)
+        bpy.data.objects.remove(joined)
+    else:
+        flags = {}
+        shut = world_copies(objs, flags, front_planes())
+        keep_faces(shut, 1)
+        pose_parts(True)
+        opened = world_copies(objs, flags)
+        keep_faces(opened, 0)
+        pose_parts(False)
+        for o in objs:
+            o.hide_render = True
+        halves = []
+        for mine, other in ((shut, opened), (opened, shut)):
+            other.hide_render = True
+            mine.hide_render = False
+            half = bpy.data.images.new(f'LM{i}_half{len(halves)}', SIZE, SIZE, alpha=True, float_buffer=True)
+            half.colorspace_settings.name = 'Non-Color'
+            half.generated_color = (0, 0, 0, 0)
+            bake_into(half, mats, mine, 0)
+            halves.append(pixels(half))
+            bpy.data.images.remove(half)
+        for o in objs:
+            o.hide_render = False
+        bpy.data.objects.remove(shut)
+        bpy.data.objects.remove(opened)
+        a, b = halves
+        both = np.where((a[..., 3] > 0.5)[..., None], a, b)
+        img.pixels.foreach_set(dilate(both, MARGIN_PX).ravel())
     log(f'baked atlas {i} in {time.time() - t:.0f}s')
 
 # tidy the bake nodes away so the export doesn't pick up the float images
@@ -297,16 +405,31 @@ def denoise(rgb, covered, radius=2):
     return np.where(wsum[..., None] > 0, acc / np.maximum(wsum, 1e-6)[..., None], rgb)
 
 
+def despeckle(rgb, covered, passes=2):
+    """Cycles leaves the odd far-too-bright texel in dim corners (fireflies). Any texel more than twice
+    as bright as the median of its neighbours is pulled down to that median."""
+    rgb = rgb.copy()
+    for _ in range(passes):
+        lum = rgb.mean(-1)
+        around = np.where(covered, lum, np.nan)
+        stack = np.stack([np.roll(np.roll(around, dy, 0), dx, 1) for dy in (-1, 0, 1) for dx in (-1, 0, 1) if (dy, dx) != (0, 0)])
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')  # texels with no covered neighbour
+            med = np.nanmedian(stack, axis=0)
+        hot = covered & np.isfinite(med) & (lum > 2 * med + 0.02)
+        rgb[hot] *= (med[hot] / lum[hot])[:, None]
+    return rgb
+
+
 meta = []
 for i, img in enumerate(images):
-    px = np.empty(SIZE * SIZE * 4, dtype=np.float32)
-    img.pixels.foreach_get(px)
-    px = px.reshape(SIZE, SIZE, 4)
+    px = pixels(img)
     rgb, covered = px[..., :3], px[..., 3] > 0.5
-    rgb = denoise(rgb, covered) if covered.any() else rgb
+    rgb = denoise(despeckle(rgb, covered), covered) if covered.any() else rgb
     lum = rgb[covered].max(-1) if covered.any() else np.array([1.0])
     # the brightest 0.5% (right under a lamp) may clip; everything else keeps its levels
-    scale = float(max(np.percentile(lum, 99.5), 1e-3))
+    # (capped: a lamp shade right at its bulb must not cost the table top its 8-bit precision)
+    scale = float(min(max(np.percentile(lum, 99.5), 1e-3), 6.0))
     out = np.ones((SIZE, SIZE, 4), dtype=np.float32)
     out[..., :3] = srgb(rgb / scale)
     o = bpy.data.images.new(f'LM{i}_png', SIZE, SIZE, alpha=False)
@@ -381,6 +504,8 @@ cam.location = (0.0, -0.5, 1.3)
 cam.rotation_euler = (math.radians(90), 0, math.radians(-90))  # three.js equirect: -Z of three (Blender +Y) at the centre... see main.ts
 render(os.path.join(OUT_DIR, 'env.hdr'), (1024, 512) if not QUICK else (512, 256), fmt='HDR', samples=128 if QUICK else 512)
 
+for o in PROP_OBJS:
+    o.hide_render = False
 # Cycles reference views (same cameras as the browser comparison)
 cam_d.type, cam_d.lens = 'PERSP', 20
 REFS = {'spawn': ((-0.6, -1.9, 1.55), (-0.6, 1.0, 0.95)), 'corner': ((2.4, -2.2, 1.7), (-1.2, 1.4, 0.9)),

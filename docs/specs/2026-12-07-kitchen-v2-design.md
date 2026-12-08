@@ -26,7 +26,7 @@ You want the trainer's kitchen to look as real as possible and behave like a rea
 - Mac mode: the snapshot gains a `parts` array of joint positions (`protocol.ts`, `SimHost`, `RemoteSim`), and the headset poses the door nodes from it.
 
 **4. Photoreal look**
-- Blender: unique second UV for all fixed meshes, packed into a few atlases. Cycles bakes diffuse light (direct + bounced) into 2–4 lightmaps at 2048 px. Moving parts are baked in their closed position.
+- Blender: unique second UV for all fixed meshes, packed into a few atlases. Cycles bakes diffuse light (direct + bounced) into 2–4 lightmaps at 2048 px. Moving parts: fronts baked closed, insides baked part-open; cupboards baked with the doors left out; loose items left out of the bake.
 - Blender: render a 360° image from the middle of the room for reflections and object lighting.
 - Export: PBR materials (base colour, roughness, normal) at 1K–2K. Lightmaps are linked by extras and the second UV is exported.
 - three.js (`src/main.ts`, `src/render/merge.ts`): keep `uv1` when merging, assign lightmaps, use the 360° image as the environment, and turn the live lights down to one shadow light for the robot and items. That avoids lighting things twice.

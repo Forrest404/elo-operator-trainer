@@ -25,6 +25,14 @@ export function viewParts(meta: SceneMeta, root: THREE.Object3D): ViewPart[] {
   });
 }
 
+/**
+ * The doors and drawers as they stand, shut, left in the kitchen: for an engine where they never
+ * move (Rapier), so that what is behind them can still be left undrawn.
+ */
+export function shutParts(meta: SceneMeta): ViewPart[] {
+  return meta.parts.map((def) => ({ name: def.name, label: def.label, def, object: def.root, q: 0 }));
+}
+
 /** The part's world pose at joint value q. */
 export function partPose(def: PartDef, q: number, pos = new THREE.Vector3(), quat = new THREE.Quaternion()) {
   pos.copy(def.pos);

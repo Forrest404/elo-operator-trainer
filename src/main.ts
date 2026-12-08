@@ -10,8 +10,10 @@ import { Robot } from './robot/Robot';
 import { MjRobot } from './robot/MjRobot';
 import { readSceneMeta } from './physics/sceneMeta';
 import { closeParts, mjParts } from './physics/mujoco/mjParts';
-import { showPart, viewParts, type ViewPart } from './physics/parts';
+import { showPart, shutParts, viewParts, type ViewPart } from './physics/parts';
 import { stowedItems } from './render/stowed';
+import { plainGlass } from './render/glass';
+import { fixedCastNoShadows } from './render/shadows';
 import { buildWorldXml } from './physics/mujoco/buildWorldXml';
 import { MjWorld } from './physics/mujoco/MjWorld';
 import { mjProps } from './physics/mujoco/mjProps';
@@ -101,22 +103,15 @@ async function main() {
     if (!m.isMesh) return;
     m.receiveShadow = true;
     m.castShadow = !/Wall|Floor|Ceiling|Backsplash|Win_View|Light/.test(m.name);
-    const mat = m.material as THREE.MeshPhysicalMaterial;
-    // refractive glass (the scanned wine bottles) makes three.js draw the whole scene twice a frame:
-    // plain see-through glass looks the same at arm's length
-    if (mat?.transmission > 0) {
-      mat.opacity = 0.35 + 0.4 * (1 - mat.transmission);
-      mat.transmission = 0;
-      mat.transparent = true;
-    }
-    if (mat?.transparent) mat.depthWrite = false;
   });
+  plainGlass(kitchen);
   scene.add(kitchen);
   // baked lighting (blender/bake_kitchen.py): the fixed kitchen is lit by its lightmaps, everything
   // else by the 360 degree image of the lit kitchen plus the one shadow light
   setLoading('Loading lighting…');
   const baked = await applyBakedLighting(kitchen, renderer, 'assets/lightmaps');
   if (baked) {
+    fixedCastNoShadows(kitchen);
     scene.environment = baked.env;
     scene.environmentIntensity = 1;
     scene.background = baked.env;
@@ -138,6 +133,8 @@ async function main() {
   let closeAll = () => {};
   /** door and drawer nodes posed by the physics (none in Rapier mode: there they are part of the static kitchen) */
   let partViews: ViewPart[] = [];
+  /** the same doors and drawers where they never move (Rapier): only used to leave what is behind them undrawn */
+  let shutViews: ViewPart[] = [];
   const localTick = (stepper: FixedStepper, mon: { sample(speed: number, dt: number): void; drain(): void }, stepWorld: () => void) =>
     (dt: number, cmd: RobotCommand) =>
       stepper.advance(dt, (h) => {
@@ -193,6 +190,7 @@ async function main() {
     console.info(`physics: MuJoCo ${MUJOCO.hz} Hz, ${w.model.nbody} bodies, ${w.model.ngeom} shapes`);
   } else {
     const world = createWorld();
+    shutViews = shutParts(readSceneMeta(kitchen));
     const loaded = loadPhysicsFromScene(world, kitchen, propRoot);
     props = loaded.props;
     zones = loaded.zones;
@@ -203,6 +201,9 @@ async function main() {
     tick = localTick(new FixedStepper(), mon, () => world.step(mon.events));
     (window as any).world = world;
   }
+  // what is shut away in the cupboards is not drawn until its door opens (measured before the kitchen is merged)
+  const stowed = stowedItems(partViews.length ? partViews : shutViews, props);
+  console.info(`stowed: ${stowed.count} items start behind shut doors`);
   // props are now out of the kitchen tree: bake the static room into one mesh per material
   const staticRoot = new THREE.Group();
   scene.add(staticRoot);
@@ -215,9 +216,6 @@ async function main() {
     mergeRigid(p.object, () => false);
   });
 
-  // what is shut away in the cupboards is not drawn until its door opens
-  const stowed = stowedItems(partViews, props);
-  console.info(`stowed: ${stowed.count} items start behind shut doors`);
   scene.add(robotGltf.scene);
 
   // ------------------------------------------------------------------ operator + UI
@@ -466,6 +464,7 @@ async function main() {
     const link = remote.status(performance.now());
     if (link === 'ok') return `Physics on the Mac · ${Math.round(remote.rtt)} ms round trip`;
     if (link === 'busy') return 'Another headset or tab is driving';
+    if (link === 'mismatch') return 'The Mac has a different kitchen loaded: restart "npm run mac", then reload this page';
     return link === 'lost' ? 'Lost the connection to the Mac' : 'Connecting to the Mac…';
   };
   let fpsAcc = 0, fpsN = 0;
@@ -631,6 +630,7 @@ async function main() {
       const link = remote.status(performance.now());
       if (link === 'lost' && lastLink === 'ok') say('Lost the connection to the Mac');
       if (link === 'ok' && lastLink === 'lost') say('Mac reconnected');
+      if (link === 'mismatch' && lastLink !== 'mismatch') say('The Mac has a different kitchen loaded. Restart npm run mac, then reload this page.');
       lastLink = link;
     }
 
@@ -740,6 +740,14 @@ async function main() {
     (vignette.material as THREE.ShaderMaterial).uniforms.strength.value = Math.max(flying, state === 'run' && camBlend === 0 ? motion * 0.75 : 0);
 
     if (refView) showRefView(refView);
+    // debugging from the console: sim.cam = { pos: [x, y, z], target: [x, y, z], fov? } looks from anywhere
+    const dbg = (window as any).sim.cam;
+    if (dbg && !xr) {
+      rig.matrix.identity();
+      camera.position.fromArray(dbg.pos);
+      camera.lookAt(tmpV.fromArray(dbg.target));
+      if (dbg.fov) { camera.fov = dbg.fov; camera.updateProjectionMatrix(); }
+    }
     renderer.render(scene, camera);
   });
   let frameNo = 0;

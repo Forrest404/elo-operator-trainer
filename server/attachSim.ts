@@ -10,8 +10,13 @@ const SEND_EVERY_MS = 8;
 const IDLE_TAKEOVER_MS = 2000;
 const REPORT_MS = 5000;
 
-/** Put the simulator on `http` at SIM_PATH. It only runs while a headset is connected. */
-export function attachSim(http: Server | Http2SecureServer, host: SimHost, log: (s: string) => void) {
+/**
+ * Put the simulator on `http` at SIM_PATH. It only runs while a headset is connected.
+ * `source` gives the world to use for each new connection (see freshHost: it reloads a changed kitchen).
+ */
+export function attachSim(http: Server | Http2SecureServer, source: SimHost | (() => Promise<SimHost>), log: (s: string) => void) {
+  const current = typeof source === 'function' ? source : async () => source;
+  let host: SimHost;
   const wss = new WebSocketServer({ noServer: true });
   let operator: WebSocket | null = null;
   let heard = 0;
@@ -46,7 +51,7 @@ export function attachSim(http: Server | Http2SecureServer, host: SimHost, log: 
 
   const onUpgrade = (req: any, socket: any, head: any) => {
     if (req.url !== SIM_PATH) return; // not ours (e.g. Vite's own reload socket)
-    wss.handleUpgrade(req, socket, head, (ws) => {
+    wss.handleUpgrade(req, socket, head, async (ws) => {
       if (operator && performance.now() - heard < IDLE_TAKEOVER_MS) {
         ws.send(JSON.stringify({ t: 'busy' }));
         ws.close();
@@ -54,6 +59,20 @@ export function attachSim(http: Server | Http2SecureServer, host: SimHost, log: 
       }
       operator?.close();
       operator = ws;
+      heard = performance.now();
+      stopLoop();
+      try {
+        host = await current();
+      } catch (e) {
+        log(`could not load the kitchen: ${(e as Error).message}`);
+        ws.close();
+        return;
+      }
+      if (ws !== operator) return; // replaced while loading
+      if (ws.readyState !== WebSocket.OPEN) {
+        operator = null; // gone while loading
+        return;
+      }
       heard = performance.now();
       ws.send(JSON.stringify(host.hello()));
       log('headset connected');
