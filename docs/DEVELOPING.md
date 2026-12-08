@@ -47,6 +47,8 @@ One headset drives at a time.
 - `blender/build_robot.py`, `blender/build_kitchen.py`: reproducible Blender scripts that model the robot
   (from the reference videos) and the kitchen, then export `public/assets/*.glb`. Re-run with
   `/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/build_robot.py`.
+- The `.blend` files are not in git: the build scripts write them, and Blender stores this computer's full
+  folder path inside every `.blend` it saves.
 - The kitchen takes three steps (the downloads are CC0 scans from Poly Haven, kept out of git):
   1. `SSL_CERT_FILE=/etc/ssl/cert.pem python3 blender/fetch_assets.py` downloads the textures, models
      and sky (about 200 MB, once).

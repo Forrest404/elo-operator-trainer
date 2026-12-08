@@ -11,4 +11,6 @@ android/twa/
 blender/assets/
 __pycache__/
 blender/kitchen_baked.blend
+# rebuilt by the build scripts; a saved .blend holds this computer's full folder path
+blender/*.blend
 blender/*.blend1

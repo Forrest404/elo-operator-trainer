@@ -16,7 +16,13 @@ There are three ways to use it. Pick one.
 
 You need a Mac and [Node.js](https://nodejs.org) (the current LTS version).
 
-1. Get this project onto your laptop and open a terminal in its folder.
+1. Open a terminal and download the project:
+   ```bash
+   git clone https://github.com/Forrest404/elo-operator-trainer.git
+   ```
+   ```bash
+   cd elo-operator-trainer
+   ```
 2. Install it (once):
    ```bash
    npm install

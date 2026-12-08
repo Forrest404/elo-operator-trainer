@@ -458,6 +458,8 @@ def render(path, res, fmt='PNG', samples=None):
     scene.cycles.samples = samples or 256
     scene.cycles.use_denoising = True
     scene.render.filepath = path
+    # Blender notes the .blend's full path (home folder name included) in every image it saves: leave it out
+    scene.render.use_stamp_filename = False
     bpy.ops.render.render(write_still=True)
 
 
