@@ -71,7 +71,7 @@ self.addEventListener('fetch', (e) => {
 });
 `;
 
-/** `npm run mac`: this computer runs the physics and the headset only draws (see server/). */
+/** `npm run quest`: this computer runs the physics and the headset only draws (see server/). */
 function macPhysics(): Plugin {
   return {
     name: 'elo-mac-physics',
@@ -83,10 +83,23 @@ function macPhysics(): Plugin {
   };
 }
 
-// HTTPS is required for WebXR on the Quest browser when served over the LAN.
-export default defineConfig(({ command }) => ({
+/**
+ * Modes (`vite --mode <name>`), so the npm scripts need no shell-specific syntax and run the same on
+ * macOS, Windows and Linux:
+ * - quest:    this computer runs the physics, a headset on the same Wi-Fi draws it (HTTPS)
+ * - questusb: the same over a USB cable (plain HTTP on localhost)
+ * - laptop:   this computer only (plain HTTP)
+ * The older environment variables (VITE_PHYSICS=mac, NO_SSL=1) still work.
+ */
+export default defineConfig(({ command, mode }) => {
+  const host = mode === 'quest' || mode === 'questusb' || process.env.VITE_PHYSICS === 'mac';
+  const plainHttp = mode === 'questusb' || mode === 'laptop' || process.env.NO_SSL === '1';
+  return {
   base: './',
-  plugins: [...(command === 'serve' && process.env.NO_SSL !== '1' ? [basicSsl()] : []), offlineCache(), ...(process.env.VITE_PHYSICS === 'mac' ? [macPhysics()] : [])],
+  // HTTPS is required for WebXR on the Quest browser when served over the LAN.
+  plugins: [...(command === 'serve' && !plainHttp ? [basicSsl()] : []), offlineCache(), ...(host ? [macPhysics()] : [])],
+  // tells the page that the computer serving it runs the physics (see src/app/engine.ts)
+  define: { 'import.meta.env.VITE_PHYSICS': JSON.stringify(host ? 'mac' : '') },
   server: { port: 5173, host: true },
   build: {
     target: 'es2022',
@@ -96,4 +109,5 @@ export default defineConfig(({ command }) => ({
   },
   optimizeDeps: { exclude: ['@dimforge/rapier3d-compat', '@mujoco/mujoco'] },
   test: { environment: 'node', testTimeout: 30000 },
-}));
+  };
+});

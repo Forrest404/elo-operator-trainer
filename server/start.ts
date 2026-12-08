@@ -14,5 +14,5 @@ export async function start(http: Server, root: string, log: (s: string) => void
   const source = freshHost(async () => SimHost.create(await loadGlbFile(files[0]), await loadGlbFile(files[1])), stamp, log);
   await source();
   attachSim(http, source, log);
-  log('MuJoCo ready: physics runs on this Mac');
+  log('MuJoCo ready: physics runs on this computer');
 }

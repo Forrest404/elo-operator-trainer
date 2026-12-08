@@ -14,9 +14,10 @@ There are three ways to use it. Pick one.
 
 ## 2. Run it on your own laptop
 
-You need a Mac and [Node.js](https://nodejs.org) (the current LTS version).
+You need a Mac or a Windows PC, with [Node.js](https://nodejs.org) (the current LTS version) and
+[Git](https://git-scm.com/downloads) installed.
 
-1. Open a terminal and download the project:
+1. Open a terminal (on Windows: **Command Prompt**) and download the project:
    ```bash
    git clone https://github.com/Forrest404/elo-operator-trainer.git
    ```
@@ -35,6 +36,8 @@ You need a Mac and [Node.js](https://nodejs.org) (the current LTS version).
 
 To stop it, press `Ctrl + C` in the terminal.
 
+On Windows, if PowerShell says "running scripts is disabled on this system", use Command Prompt instead.
+
 ## 3. Use it with a Meta Quest
 
 Your laptop does the physics and the headset shows it, so cupboards and drawers open and the headset stays
@@ -43,8 +46,10 @@ fast. The laptop and the headset must be on the same Wi-Fi.
 1. Do steps 1 and 2 of "Run it on your own laptop" above.
 2. Start it:
    ```bash
-   npm run mac
+   npm run quest
    ```
+   On Windows, a firewall box may appear the first time. Choose **Allow**, or the headset cannot reach
+   your laptop.
 3. Find the line that starts with `Network:` in the terminal. It shows an address like
    `https://192.168.1.20:5173/`. Yours will have different numbers. If there are two such lines, use the
    one that does not start with `127`.
@@ -55,18 +60,19 @@ fast. The laptop and the headset must be on the same Wi-Fi.
 7. Point at **Start** on the menu and pull the trigger.
 8. Hold the controllers inside the two glowing hands and press **A**. The drill begins.
 
-The menu shows "Physics on the Mac" in green when the headset is connected to your laptop. Keep the
+The menu shows "Physics on your computer" in green when the headset is connected to your laptop. Keep the
 terminal open while you play. One headset can drive at a time.
 
 ### If the headset cannot open the address
 
 Some Wi-Fi networks (universities, cafes) stop devices from reaching each other. Use a USB cable instead.
-This needs developer mode on the Quest and `adb` on the laptop.
+This needs developer mode on the Quest and `adb` on the laptop (it comes with Android's
+[platform tools](https://developer.android.com/tools/releases/platform-tools)).
 
 1. Plug the Quest into the laptop.
 2. In one terminal:
    ```bash
-   npm run mac:usb
+   npm run quest:usb
    ```
 3. In a second terminal:
    ```bash
@@ -117,8 +123,10 @@ This needs developer mode on the Quest and `adb` on the laptop.
 ## If something looks wrong
 
 - **The website shows an old version.** Close every tab of the site and open it again.
-- **The headset says the Mac has a different kitchen loaded.** Stop `npm run mac` with `Ctrl + C`, start it
-  again, and reload the page in the headset.
+- **The headset says your computer has a different kitchen loaded.** Stop `npm run quest` with `Ctrl + C`,
+  start it again, and reload the page in the headset.
+- **The headset cannot open the address.** Check both are on the same Wi-Fi. On Windows, check the firewall
+  allowed Node.js. Otherwise use the USB cable steps above.
 - **Cupboards and drawers do not open.** They open on a computer and in "Use it with a Meta Quest". They
   stay shut if you open the website link directly in the headset, because the headset is not fast enough
   to do that physics on its own.

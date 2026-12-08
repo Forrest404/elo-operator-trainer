@@ -8,8 +8,9 @@ How to use the trainer is in the [README](../README.md). This page is for changi
 |---|---|
 | `npm run dev:local` | The trainer at `http://localhost:5174`, for this computer only |
 | `npm run dev` | The same at `https://<this-computer>:5173`, reachable from a headset on the same Wi-Fi |
-| `npm run mac` | Physics on this computer, picture on the headset (Wi-Fi, port 5173) |
-| `npm run mac:usb` | The same over a USB cable (port 5174) |
+| `npm run quest` | Physics on this computer, picture on the headset (Wi-Fi, port 5173). `npm run mac` is the same |
+| `npm run quest:usb` | The same over a USB cable (port 5174). `npm run mac:usb` is the same |
+| `node scripts/smoke.mjs` | Starts each of the above in turn and checks it answers |
 | `npm test` | All tests |
 | `npm run typecheck` | Type check |
 | `npm run build` | Production build in `dist/` |
@@ -24,11 +25,14 @@ copy `dist/` into `.deploy/elo-kitchen-trainer/` (keep its `.vercel` folder), an
 `npx vercel@latest deploy --prod` there. The site keeps an offline copy in each visitor's browser, so a
 returning visitor gets the new version after closing every tab of the site.
 
-## Physics on the Mac
+The commands run the same on macOS and Windows: `.github/workflows/test.yml` runs the tests, the build and
+`scripts/smoke.mjs` on both for every push. The Blender scripts have only been run on a Mac.
 
-`npm run mac` runs MuJoCo at 500 Hz in the same process that serves the page; the headset sends your hands,
+## Physics on this computer
+
+`npm run quest` runs MuJoCo at 500 Hz in the same process that serves the page; the headset sends your hands,
 head and sticks and draws the result. The terminal reports the simulation speed (1.00x is real time).
-If the kitchen is rebuilt while this runs, the Mac reloads it the next time a headset connects.
+If the kitchen is rebuilt while this runs, the computer reloads it the next time a headset connects.
 One headset drives at a time.
 
 ## What's physically simulated (Rapier, 120 Hz)

@@ -494,10 +494,10 @@ async function main() {
   const linkNote = () => {
     if (!remote) return '';
     const link = remote.status(performance.now());
-    if (link === 'ok') return `Physics on the Mac · ${Math.round(remote.rtt)} ms round trip`;
+    if (link === 'ok') return `Physics on your computer · ${Math.round(remote.rtt)} ms round trip`;
     if (link === 'busy') return 'Another headset or tab is driving';
-    if (link === 'mismatch') return 'The Mac has a different kitchen loaded: restart "npm run mac", then reload this page';
-    return link === 'lost' ? 'Lost the connection to the Mac' : 'Connecting to the Mac…';
+    if (link === 'mismatch') return 'Your computer has a different kitchen loaded: restart "npm run quest", then reload this page';
+    return link === 'lost' ? 'Lost the connection to your computer' : 'Connecting to your computer…';
   };
   let fpsAcc = 0, fpsN = 0;
   (window as any).sim = { robot, props, remote, engine: ENGINE, world: (window as any).mj ?? (window as any).world, renderer, get state() { return state; }, get task() { return task; }, zones, calib, desktop, fps: 0 };
@@ -661,9 +661,9 @@ async function main() {
     const alpha = tick(dt, cmd);
     if (remote) {
       const link = remote.status(performance.now());
-      if (link === 'lost' && lastLink === 'ok') say('Lost the connection to the Mac');
+      if (link === 'lost' && lastLink === 'ok') say('Lost the connection to your computer');
       if (link === 'ok' && lastLink === 'lost') say('Mac reconnected');
-      if (link === 'mismatch' && lastLink !== 'mismatch') say('The Mac has a different kitchen loaded. Restart npm run mac, then reload this page.');
+      if (link === 'mismatch' && lastLink !== 'mismatch') say('Your computer has a different kitchen loaded. Restart npm run quest, then reload this page.');
       lastLink = link;
     }
 
