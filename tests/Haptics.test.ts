@@ -4,23 +4,29 @@ import type { AddressInfo } from 'node:net';
 import { torqueFor, ease } from '../src/app/haptics';
 import { hapticsLink, type HapticsLink } from '../server/hapticsLink';
 
-const CFG = { url: '', freeVolts: 0.5, maxVolts: 2.0, deadband: 0.05, smoothing: 0, sendEveryMs: 5, step: 0.03, retryMs: 20, stiffness: 40, damping: 0.2, autoStart: true };
+const CFG = { url: '', freeVolts: 0.5, maxVolts: 2.0, curve: 1, smoothing: 0, sendEveryMs: 5, step: 0.03, retryMs: 20, stiffness: 40, damping: 0.2, autoStart: true };
 
 describe('trigger motor: torque for a squeeze', () => {
   it('is the free level for an empty claw and the maximum at the hardest squeeze', () => {
     expect(torqueFor(0, CFG)).toBe(0.5);
-    expect(torqueFor(0.04, CFG), 'a jaw moving freely').toBe(0.5);
     expect(torqueFor(1, CFG)).toBe(2.0);
   });
-  it('rises steadily in between, starting from the free level', () => {
-    expect(torqueFor(0.06, CFG)).toBeLessThan(0.55);
-    let last = 0.5;
-    for (let s = 0.05; s <= 1; s += 0.05) {
-      const v = torqueFor(s, CFG);
-      expect(v).toBeGreaterThanOrEqual(last);
+  it('with curve 1 it rises in a straight line', () => {
+    expect(torqueFor(0.5, CFG)).toBeCloseTo(1.25, 6);
+    expect(torqueFor(0.1, CFG)).toBeCloseTo(0.65, 6);
+  });
+  it('with a curve below 1 a light squeeze is already felt, and it still rises all the way to a full one', () => {
+    const c = { ...CFG, freeVolts: 0, maxVolts: 3, curve: 0.5 };
+    expect(torqueFor(0, c)).toBe(0);
+    expect(torqueFor(0.1, c), 'a tenth of the way into the squeeze').toBeGreaterThan(0.9);
+    expect(torqueFor(0.5, c)).toBeLessThan(2.4);
+    expect(torqueFor(1, c)).toBe(3);
+    let last = 0;
+    for (let s = 0.02; s <= 1; s += 0.02) {
+      const v = torqueFor(s, c);
+      expect(v, `squeeze ${s.toFixed(2)}`).toBeGreaterThan(last);
       last = v;
     }
-    expect(torqueFor(0.525, CFG)).toBeCloseTo(1.25, 2);
   });
   it('never leaves the allowed range, whatever it is given', () => {
     for (const s of [-1, 5, NaN, Infinity]) {
@@ -194,7 +200,7 @@ describe('trigger motor: link to its control program', () => {
     closers.push(() => clearInterval(keep));
     await sleep(900);
     expect(spring.got.includes('A'), 'never while the claw is squeezing').toBe(false);
-    squeeze = 0.02; // an empty claw: its jaws push a little on themselves
+    squeeze = 0;
     await until(() => spring.got.includes('A'));
     expect(spring.board.m, 'torque was at the empty-claw level when it started').toBe(0.5);
     await sleep(900);

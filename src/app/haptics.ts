@@ -2,18 +2,19 @@
 export interface TorqueRange {
   freeVolts: number;
   maxVolts: number;
-  deadband: number;
+  curve: number;
 }
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 /**
  * Maximum torque (motor volts) for a claw squeeze of 0..1: the free level while the claw holds
- * nothing, rising in a straight line to the maximum at the hardest squeeze.
+ * nothing, the maximum at a full press, and in between it follows squeeze to the power `curve`
+ * (1 = a straight line, below 1 = more of the torque arrives early in the press).
  */
 export function torqueFor(squeeze: number, c: TorqueRange): number {
   const s = Number.isNaN(squeeze) ? 0 : clamp01(squeeze);
-  const held = clamp01((s - c.deadband) / (1 - c.deadband));
+  const held = c.curve > 0 && c.curve !== 1 ? Math.pow(s, c.curve) : s;
   return c.freeVolts + (c.maxVolts - c.freeVolts) * held;
 }
 

@@ -240,8 +240,15 @@ export const HAPTICS = {
   freeVolts: 0,
   /** maximum torque (motor volts) at the hardest squeeze. 3 is the most the motor's firmware allows. */
   maxVolts: 3.0,
-  /** squeeze (0..1) below this counts as nothing: a jaw moving freely pushes a little on itself */
-  deadband: 0.05,
+  /** how far (m) a jaw must be held back from where the trigger wants it before the claw counts as
+   *  holding something. A jaw moving freely pushes as if held back 0.7 mm, so less than this would
+   *  make an empty claw read as a light grip. */
+  touch: 0.0015,
+  /** shape of the rise from first touch (squeeze 0) to a full press (squeeze 1): torque follows
+   *  squeeze to this power. 1 = a straight line. Below 1 the torque comes in sooner: at 0.5 a tenth
+   *  of the way into the squeeze already gives about 1 V, the least this motor can be felt at, and
+   *  the rest of the press takes it on up to maxVolts. */
+  curve: 0.5,
   /** easing time (s) of the squeeze: the torque starts and stops changing gently instead of in jumps */
   smoothing: 0.06,
   /** how often the control program is told the new torque (ms) */

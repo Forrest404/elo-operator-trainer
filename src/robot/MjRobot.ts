@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ROBOT, CLUTCH, CART, MUJOCO, ROBOT_DYNAMICS, PHYSICS } from '../config';
+import { ROBOT, CLUTCH, CART, MUJOCO, ROBOT_DYNAMICS, PHYSICS, HAPTICS } from '../config';
 import { solveArm, solveArmAtAbd, sidedAngles, type ArmAngles, type Side } from './ArmIK';
 import type { RobotCommand } from '../app/Controls';
 import { stepAxis, type Axis, type MotorLimits } from './MotorProfile';
@@ -21,6 +21,9 @@ type Axis1 = 'shaft' | 'hip' | 'pan' | 'tilt';
 const BASE_BODY = 'robot_base';
 const jointName = (k: keyof ArmAngles, s: Side) => `${k}_${s}`;
 const jawJoint = (f: 'A' | 'B', s: Side) => `jaw${f}_${s}`;
+/** Jaw travel (m) a squeeze takes to go from nothing to full, at least: on a very thin thing it would
+ *  otherwise jump straight to full. */
+const MIN_SQUEEZE_ROOM = 0.003;
 
 /**
  * The ELO robot as a real machine in MuJoCo: every joint is driven by a position servo with a
@@ -632,14 +635,29 @@ export class MjRobot extends Robot {
   }
 
   /**
-   * How hard that claw's jaw motors are pushing shut, 0..1 of their full force. About 0 while the
-   * claw is open or closing on nothing; rises as it squeezes something (for the trigger motor).
+   * How far into a grip that claw is, 0..1 (for the trigger motor). 0 while the claw is open, moving,
+   * or shut on nothing. Once its jaws are stopped by something it is how far the trigger has gone on
+   * from that first touch towards a full press: 1 at a full press whatever the size of the thing.
+   * (The jaw motors' force is no use for this: it reaches its cap before a full press on a wide
+   * thing, and never gets near it on a thin one.)
    */
   squeeze(side: Side) {
-    const f = this.w.actuatorForce;
-    const a = Math.max(0, -f[this.act[jawJoint('A', side)]]);
-    const b = Math.max(0, -f[this.act[jawJoint('B', side)]]);
-    return clamp((a + b) / 2 / ROBOT.gripper.maxForce, 0, 1);
+    const G = ROBOT.gripper;
+    const want = this.jawCmd[side].pos;
+    const force = this.w.actuatorForce;
+    let over = 0;
+    let room = 0;
+    for (const f of ['A', 'B'] as const) {
+      const at = this.q(jawJoint(f, side));
+      // How far the jaw is held back from its set-point: read from its motor's push, which is that
+      // distance x stiffness until the push reaches its cap (a jaw that is only moving trails its
+      // set-point too, but pushes next to nothing), and from the distance itself beyond that.
+      const push = Math.max(0, -force[this.act[jawJoint(f, side)]]);
+      const back = push < G.maxForce * 0.999 ? push / G.stiffness : Math.max(push / G.stiffness, at - want);
+      over += Math.max(0, back - HAPTICS.touch);
+      room += Math.max(at - G.closed - HAPTICS.touch, MIN_SQUEEZE_ROOM); // ...of this much at a full press
+    }
+    return clamp(over / room, 0, 1);
   }
 
   /** Signed distance (m) between the closest left and right jaw pads (negative = pressed together). */

@@ -9,7 +9,7 @@ import { MjImpactMonitor } from '../src/physics/mujoco/MjImpacts';
 import { attrs, shapeGeomAttrs, vec } from '../src/physics/mujoco/mjcf';
 import { MjRobot } from '../src/robot/MjRobot';
 import { zeroCommand } from '../src/app/Controls';
-import { CLUTCH, CART, HAPTICS } from '../src/config';
+import { CLUTCH, CART } from '../src/config';
 import { inZone } from '../src/task/CleanupTask';
 import { ROBOT, ROBOT_DYNAMICS } from '../src/config';
 import { sidedAngles, type ArmAngles } from '../src/robot/ArmIK';
@@ -192,31 +192,57 @@ describe('MuJoCo robot (real robot.glb)', () => {
     }
   });
 
-  it('an empty claw never reads as squeezing something: open, closing, or shut', async () => {
+  it('an empty claw reads as no squeeze at all: open, closing, or shut', async () => {
     const { w, robot } = await setup();
     run(w, robot, 0.5);
-    expect(robot.squeeze('R')).toBeLessThan(0.02);
+    expect(robot.squeeze('R')).toBe(0);
     let most = 0;
     run(w, robot, 1.6, { ...zeroCommand(), gripR: 1 }, () => (most = Math.max(most, robot.squeeze('R'))));
-    expect(most, 'while closing on nothing').toBeLessThan(HAPTICS.deadband);
-    expect(robot.squeeze('L'), 'the other claw was not touched').toBeLessThan(0.02);
+    expect(most, 'while closing on nothing, and shut').toBe(0);
+    run(w, robot, 1.0, zeroCommand(), () => (most = Math.max(most, robot.squeeze('R'))));
+    expect(most, 'while opening again').toBe(0);
+    expect(robot.squeeze('L'), 'the other claw was not touched').toBe(0);
   });
 
-  it('a can in the claw reads as squeezed: harder with a full trigger than a part press, and not at all once let go', async () => {
+  it('a can in the claw: the squeeze starts at first touch, grows steadily with the trigger, is full at a full press, and gone once let go', async () => {
     const probe = await setup();
     const tcp = probe.robot.j.TCP_R.getWorldPosition(new THREE.Vector3());
-    const read: Record<string, number> = {};
-    for (const trigger of [0.7, 1.0]) {
-      const { w, robot } = await setup({ extra: canXml('testcan', tcp, 0.37) });
-      run(w, robot, 1.5, { ...zeroCommand(), gripR: trigger });
-      read[trigger] = robot.squeeze('R');
-      expect(robot.squeeze('L'), 'the empty claw').toBeLessThan(0.02);
-      run(w, robot, 1.5);
-      expect(robot.squeeze('R'), `let go after trigger ${trigger}`).toBeLessThan(0.02);
+    const { w, robot } = await setup({ extra: canXml('testcan', tcp, 0.37) });
+    run(w, robot, 0.8, { ...zeroCommand(), gripR: 0.6 }); // take hold of it
+    const G = ROBOT.gripper;
+    // the trigger position at which the jaws first touch this can (33 mm radius)
+    const touch = (G.travel - (G.closed + 0.033)) / (G.travel - G.closed);
+    let last = -1;
+    for (let t = 0.45; t <= 1.0001; t += 0.05) {
+      run(w, robot, 0.5, { ...zeroCommand(), gripR: t });
+      const s = robot.squeeze('R');
+      expect(s, `trigger ${t.toFixed(2)} rises`).toBeGreaterThan(last);
+      expect(s, `trigger ${t.toFixed(2)} is that far from first touch to a full press`).toBeCloseTo((t - touch) / (1 - touch), 1);
+      last = s;
     }
-    expect(read[1.0], 'full trigger').toBeGreaterThan(0.8);
-    expect(read[0.7], 'part press').toBeGreaterThan(HAPTICS.deadband);
-    expect(read[0.7], 'part press is softer than full').toBeLessThan(read[1.0] - 0.25);
+    expect(last, 'full press').toBeGreaterThan(0.97);
+    expect(robot.squeeze('L'), 'the empty claw').toBe(0);
+    run(w, robot, 1.5);
+    expect(robot.squeeze('R'), 'let go').toBe(0);
+  });
+
+  it('a full press is a full squeeze whatever the size of the thing, and a part press is not', async () => {
+    const probe = await setup();
+    const tcp = probe.robot.j.TCP_R.getWorldPosition(new THREE.Vector3());
+    const G = ROBOT.gripper;
+    for (const r of [0.008, 0.02, 0.04]) {
+      const thing = `<body name="thing" pos="${vec(tcp.x, tcp.y, tcp.z)}" gravcomp="1"><freejoint/><geom ${attrs({
+        ...shapeGeomAttrs(shape('cyl', [0, 0, 0], { r, hh: 0.061 })), mass: 0.2, friction: vec(0.45, 0.005, 0.0002), condim: 4,
+      })}/></body>`;
+      const { w, robot } = await setup({ extra: thing });
+      const touch = (G.travel - (G.closed + r)) / (G.travel - G.closed);
+      run(w, robot, 1.2, { ...zeroCommand(), gripR: touch + (1 - touch) * 0.5 });
+      const part = robot.squeeze('R');
+      expect(part, `${r * 1000} mm, halfway from first touch to a full press`).toBeGreaterThan(0.3);
+      expect(part, `${r * 1000} mm, halfway from first touch to a full press`).toBeLessThan(0.65);
+      run(w, robot, 1.0, { ...zeroCommand(), gripR: 1 });
+      expect(robot.squeeze('R'), `${r * 1000} mm, full press`).toBeGreaterThan(0.97);
+    }
   });
 
   it('the trigger sets how far the claw closes: half press = half closed, and it holds there', async () => {
