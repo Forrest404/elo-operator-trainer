@@ -87,6 +87,10 @@ export class MjWorld {
   get ctrl(): Float64Array {
     return this.data.ctrl;
   }
+  /** force each motor is applying right now (N or N m), in motor order */
+  get actuatorForce(): Float64Array {
+    return this.data.actuator_force;
+  }
   get xfrc(): Float64Array {
     return this.data.xfrc_applied;
   }

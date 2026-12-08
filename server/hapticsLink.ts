@@ -1,0 +1,151 @@
+import { smooth, torqueFor, type TorqueRange } from '../src/app/haptics';
+
+export interface HapticsConfig extends TorqueRange {
+  url: string;
+  smoothing: number;
+  sendEveryMs: number;
+  step: number;
+  retryMs: number;
+}
+
+export interface HapticsLink {
+  /** How hard the claw is squeezing now (0..1). Call it often; it also keeps the link awake. */
+  set(squeeze: number): void;
+  /** Nobody is driving: back to the free level, then leave the control program alone. */
+  rest(): void;
+  stop(): void;
+}
+
+/** How often the control program is asked for its status while a claw is being driven (ms). */
+const STATUS_EVERY_MS = 400;
+const TIMEOUT_MS = 500;
+const HEADERS = { 'X-Spring': '1' };
+
+/**
+ * Talks to the trigger motor through quest-haptics' control program (`python3 spring.py`), the same
+ * way its own page does. It only ever sets the motor's maximum torque ("M <volts>"), and only after
+ * the program has answered with a status that is recognisably the motor's. The status requests are
+ * also what keeps that program talking to the board, so they stop when the claw is not being driven.
+ */
+export function hapticsLink(cfg: HapticsConfig, log: (s: string) => void): HapticsLink {
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let busy = false;
+  let level = 0;
+  let levelAt = 0;
+  let want = cfg.freeVolts;
+  /** what the board was last told; NaN = it must be told again */
+  let sent = NaN;
+  let found = false;
+  let live = false;
+  let springOn: boolean | null = null;
+  let saidMissing = false;
+  let statusAt = -Infinity;
+  let retryAt = -Infinity;
+
+  const call = async (path: string, body?: string) => {
+    const res = await fetch(cfg.url + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: HEADERS,
+      body,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`answered ${res.status}`);
+    return (await res.json()) as Record<string, unknown>;
+  };
+
+  const readStatus = async () => {
+    const s = await call('/state');
+    statusAt = performance.now();
+    const isMotor = typeof s.live === 'boolean' && typeof s.problem === 'string';
+    if (isMotor && !found) log('trigger motor: control program found');
+    if (!isMotor && !saidMissing) {
+      saidMissing = true;
+      log(`trigger motor: the program at ${cfg.url} is not the motor's control program; leaving it alone`);
+    }
+    found = isMotor;
+    if (!found) return;
+    saidMissing = false;
+    live = s.live === true;
+    const on = live && s.state === 'on';
+    if (on !== springOn) {
+      springOn = on;
+      log(on ? 'trigger motor: spring is on, the claw now sets how hard it pushes' : `trigger motor: spring is off${typeof s.fault === 'string' && s.fault ? ` (${s.fault})` : ''}. Press Start spring on its page`);
+    }
+    // the board forgets the torque when it restarts, and the page's slider can change it
+    if (typeof s.m === 'number' && Math.abs(s.m - sent) > cfg.step) sent = NaN;
+  };
+
+  const sendTorque = async () => {
+    const v = want;
+    await call('/cmd', `M ${v.toFixed(2)}`);
+    sent = v;
+  };
+
+  /** A real change, or the last small step onto one of the two end values. */
+  const worthSending = () =>
+    !(Math.abs(want - sent) < cfg.step) || (want !== sent && (want === cfg.freeVolts || want === cfg.maxVolts));
+
+  const tick = async () => {
+    if (busy) return;
+    const now = performance.now();
+    if (!found && now < retryAt) return;
+    busy = true;
+    try {
+      if (!found || now - statusAt >= STATUS_EVERY_MS) await readStatus();
+      if (found && live && worthSending()) await sendTorque();
+    } catch {
+      if (!saidMissing) {
+        saidMissing = true;
+        log(`trigger motor: control program not found at ${cfg.url} (start it with "python3 spring.py" in quest-haptics). The trainer runs without it`);
+      }
+      found = false;
+      springOn = null;
+      sent = NaN;
+      retryAt = performance.now() + cfg.retryMs;
+    } finally {
+      busy = false;
+    }
+  };
+
+  const sleep = () => {
+    if (timer) clearInterval(timer);
+    timer = null;
+  };
+
+  return {
+    set(squeeze) {
+      const now = performance.now();
+      const x = Number.isFinite(squeeze) ? squeeze : 0;
+      // after a pause (first call, or back from resting) it still ramps instead of jumping
+      level = smooth(level, x, Math.min((now - levelAt) / 1000, 0.02), cfg.smoothing);
+      if (Math.abs(level - x) < 0.01) level = x; // the smoothing never quite arrives on its own
+      levelAt = now;
+      want = torqueFor(level, cfg);
+      if (!timer) {
+        timer = setInterval(tick, cfg.sendEveryMs);
+        timer.unref?.();
+        void tick();
+      }
+    },
+    rest() {
+      if (!timer) return;
+      sleep();
+      level = 0;
+      want = cfg.freeVolts;
+      if (!found) return;
+      // one last word, even if a request is in flight: wait for it, then say it
+      const say = async () => {
+        for (let i = 0; i < 100 && busy; i++) await new Promise((r) => setTimeout(r, 5));
+        try {
+          await sendTorque();
+        } catch {
+          sent = NaN;
+        }
+      };
+      void say();
+    },
+    stop() {
+      sleep();
+    },
+  };
+}

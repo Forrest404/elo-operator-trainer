@@ -5,6 +5,8 @@ import { loadGlbFile } from './loadGlb';
 import { SimHost } from './SimHost';
 import { attachSim } from './attachSim';
 import { freshHost } from './freshHost';
+import { hapticsLink } from './hapticsLink';
+import { HAPTICS } from '../src/config';
 
 /** Called by the Vite dev server in `npm run mac`: load the kitchen and put the simulator online. */
 export async function start(http: Server, root: string, log: (s: string) => void) {
@@ -13,6 +15,8 @@ export async function start(http: Server, root: string, log: (s: string) => void
   // checked each time a headset connects, so a kitchen rebuilt while this runs is picked up
   const source = freshHost(async () => SimHost.create(await loadGlbFile(files[0]), await loadGlbFile(files[1])), stamp, log);
   await source();
-  attachSim(http, source, log);
+  // ELO_HAPTICS_URL: a control program somewhere other than the usual address (e.g. its simulator)
+  const haptics = HAPTICS.enabled ? hapticsLink({ ...HAPTICS, url: process.env.ELO_HAPTICS_URL ?? HAPTICS.url }, log) : undefined;
+  attachSim(http, source, log, haptics);
   log('MuJoCo ready: physics runs on this computer');
 }

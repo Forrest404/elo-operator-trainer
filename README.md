@@ -92,6 +92,24 @@ the address, use the cable.
 The menu shows "Physics on your computer" in green when the headset is connected to your laptop. One
 headset can drive at a time.
 
+### Trigger motor (optional)
+
+If you have the spring-back trigger motor from the `quest-haptics` project plugged into the laptop, the
+trainer makes it push back harder while the claw squeezes something, so the trigger feels like it is
+holding the object. It works whenever your laptop does the physics (both ways above).
+
+1. In the `quest-haptics` folder, start its control program:
+   ```
+   python3 spring.py
+   ```
+2. On the page it opens, press **Start spring**. The trainer never starts or stops the motor itself.
+3. Start the trainer as above. Its window prints `trigger motor: spring is on` when it has found the motor.
+
+The trainer only changes the motor's maximum torque: light while the claw is empty, up to the hardest
+when the trigger is fully pressed on an object. It goes back to light when the headset disconnects. The
+settings (which claw, how light, how hard) are under `HAPTICS` in `src/config.ts`. Without the motor
+nothing changes: the trainer prints one line saying it was not found and carries on.
+
 ## The drill
 
 - Put the 5 pieces of trash in the bin.

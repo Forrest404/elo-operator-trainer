@@ -9,7 +9,7 @@ import { MjImpactMonitor } from '../src/physics/mujoco/MjImpacts';
 import { attrs, shapeGeomAttrs, vec } from '../src/physics/mujoco/mjcf';
 import { MjRobot } from '../src/robot/MjRobot';
 import { zeroCommand } from '../src/app/Controls';
-import { CLUTCH, CART } from '../src/config';
+import { CLUTCH, CART, HAPTICS } from '../src/config';
 import { inZone } from '../src/task/CleanupTask';
 import { ROBOT, ROBOT_DYNAMICS } from '../src/config';
 import { sidedAngles, type ArmAngles } from '../src/robot/ArmIK';
@@ -190,6 +190,33 @@ describe('MuJoCo robot (real robot.glb)', () => {
       if (held) expect(fell, 'can slipped with the trigger fully pressed').toBeLessThan(0.01);
       else expect(fell, 'can did not slip with a light press').toBeGreaterThan(0.05);
     }
+  });
+
+  it('an empty claw never reads as squeezing something: open, closing, or shut', async () => {
+    const { w, robot } = await setup();
+    run(w, robot, 0.5);
+    expect(robot.squeeze('R')).toBeLessThan(0.02);
+    let most = 0;
+    run(w, robot, 1.6, { ...zeroCommand(), gripR: 1 }, () => (most = Math.max(most, robot.squeeze('R'))));
+    expect(most, 'while closing on nothing').toBeLessThan(HAPTICS.deadband);
+    expect(robot.squeeze('L'), 'the other claw was not touched').toBeLessThan(0.02);
+  });
+
+  it('a can in the claw reads as squeezed: harder with a full trigger than a part press, and not at all once let go', async () => {
+    const probe = await setup();
+    const tcp = probe.robot.j.TCP_R.getWorldPosition(new THREE.Vector3());
+    const read: Record<string, number> = {};
+    for (const trigger of [0.7, 1.0]) {
+      const { w, robot } = await setup({ extra: canXml('testcan', tcp, 0.37) });
+      run(w, robot, 1.5, { ...zeroCommand(), gripR: trigger });
+      read[trigger] = robot.squeeze('R');
+      expect(robot.squeeze('L'), 'the empty claw').toBeLessThan(0.02);
+      run(w, robot, 1.5);
+      expect(robot.squeeze('R'), `let go after trigger ${trigger}`).toBeLessThan(0.02);
+    }
+    expect(read[1.0], 'full trigger').toBeGreaterThan(0.8);
+    expect(read[0.7], 'part press').toBeGreaterThan(HAPTICS.deadband);
+    expect(read[0.7], 'part press is softer than full').toBeLessThan(read[1.0] - 0.25);
   });
 
   it('the trigger sets how far the claw closes: half press = half closed, and it holds there', async () => {

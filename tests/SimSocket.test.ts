@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { loadGlb } from './helpers/assets';
 import { SimHost } from '../server/SimHost';
 import { attachSim } from '../server/attachSim';
+import type { HapticsLink } from '../server/hapticsLink';
 import { SIM_PATH, type ServerMsg } from '../src/net/protocol';
 import { zeroCommand } from '../src/app/Controls';
 
@@ -11,10 +12,10 @@ afterEach(() => {
   while (open.length) open.pop()!();
 });
 
-async function serve() {
+async function serve(haptics?: HapticsLink) {
   const host = await SimHost.create(await loadGlb('kitchen.glb'), await loadGlb('robot.glb'));
   const http = createServer();
-  const stop = attachSim(http, host, () => {});
+  const stop = attachSim(http, host, () => {}, haptics);
   await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
   open.push(() => (stop(), http.close(), host.dispose()));
   const url = `ws://127.0.0.1:${(http.address() as any).port}${SIM_PATH}`;
@@ -51,6 +52,25 @@ describe('the Mac simulator on the network', () => {
     expect(host.simTime - t0).toBeLessThan(1.1);
     expect(a.got.length - n0).toBeGreaterThan(70);
     expect(host.robot.speed).toBeGreaterThan(0.1);
+  });
+
+  it('tells the trigger motor how hard the claw squeezes while a headset drives, and rests it when the headset leaves', async () => {
+    const calls: (number | 'rest')[] = [];
+    const { url } = await serve({ set: (s) => calls.push(s), rest: () => calls.push('rest'), stop: () => {} });
+    const a = connect(url);
+    await until(() => a.got.length > 0);
+    const drive = setInterval(() => a.ws.send(input), 11);
+    open.push(() => clearInterval(drive));
+    await until(() => calls.filter((c) => c !== 'rest').length > 20);
+    const squeezes = calls.filter((c): c is number => c !== 'rest');
+    expect(squeezes.every((s) => s >= 0 && s <= 1)).toBe(true);
+    expect(Math.max(...squeezes), 'nothing is in the claw').toBeLessThan(0.05);
+    clearInterval(drive);
+    a.ws.close();
+    await until(() => calls[calls.length - 1] === 'rest');
+    const n = calls.length;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(calls.length, 'nothing more once the headset has gone').toBe(n);
   });
 
   it('turns a second headset away while one is driving, and ignores junk', async () => {

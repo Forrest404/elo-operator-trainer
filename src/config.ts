@@ -217,3 +217,34 @@ export const TASK = {
   /** Items must be (nearly) at rest inside a zone to count. */
   restSpeed: 0.15,
 };
+
+/**
+ * Trigger motor (optional): a small motor on the controller's trigger that pushes back harder while
+ * the claw squeezes something. It is the spring-back motor of the quest-haptics project, driven
+ * through that project's control program (`python3 spring.py`) on this computer. Only used when this
+ * computer runs the physics (`npm run quest`, `npm run headset`). The trainer only ever changes the
+ * motor's maximum torque, between freeVolts and maxVolts: starting and stopping it stays with the
+ * control program's own page.
+ */
+export const HAPTICS = {
+  /** false: never look for the motor */
+  enabled: true,
+  /** which claw the motor follows: 'L' or 'R' */
+  side: 'R' as 'L' | 'R',
+  /** where the control program listens */
+  url: 'http://127.0.0.1:8740',
+  /** maximum torque (motor volts) while the claw holds nothing */
+  freeVolts: 0.5,
+  /** maximum torque (motor volts) at the hardest squeeze. The motor's firmware never allows more than 3. */
+  maxVolts: 2.0,
+  /** squeeze (0..1) below this counts as nothing: a jaw moving freely pushes a little on itself */
+  deadband: 0.05,
+  /** smoothing time (s) of the squeeze, so the motor does not buzz */
+  smoothing: 0.03,
+  /** how often the control program is told the new torque (ms) */
+  sendEveryMs: 40,
+  /** a change smaller than this (volts) is not worth sending */
+  step: 0.03,
+  /** how long to wait before looking for the control program again when it is not running (ms) */
+  retryMs: 2000,
+};

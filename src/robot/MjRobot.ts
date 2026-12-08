@@ -631,6 +631,17 @@ export class MjRobot extends Robot {
     return this.depth(groups, includeSelf) > 0;
   }
 
+  /**
+   * How hard that claw's jaw motors are pushing shut, 0..1 of their full force. About 0 while the
+   * claw is open or closing on nothing; rises as it squeezes something (for the trigger motor).
+   */
+  squeeze(side: Side) {
+    const f = this.w.actuatorForce;
+    const a = Math.max(0, -f[this.act[jawJoint('A', side)]]);
+    const b = Math.max(0, -f[this.act[jawJoint('B', side)]]);
+    return clamp((a + b) / 2 / ROBOT.gripper.maxForce, 0, 1);
+  }
+
   /** Signed distance (m) between the closest left and right jaw pads (negative = pressed together). */
   private clawSigned() {
     let best = Infinity;

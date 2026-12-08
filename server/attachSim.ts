@@ -3,18 +3,23 @@ import type { Http2SecureServer } from 'node:http2';
 import { WebSocketServer, WebSocket } from 'ws';
 import { SIM_PATH, type ClientMsg } from '../src/net/protocol';
 import type { SimHost } from './SimHost';
+import type { HapticsLink } from './hapticsLink';
+import { HAPTICS } from '../src/config';
 
 const TICK_MS = 4;
 const SEND_EVERY_MS = 8;
 /** A headset quiet for this long can be replaced (it was taken off or its page went away). */
 const IDLE_TAKEOVER_MS = 2000;
 const REPORT_MS = 5000;
+/** The trigger motor goes back to its free level when the headset has been quiet this long. */
+const HAPTICS_QUIET_MS = 500;
 
 /**
  * Put the simulator on `http` at SIM_PATH. It only runs while a headset is connected.
  * `source` gives the world to use for each new connection (see freshHost: it reloads a changed kitchen).
+ * `haptics`, if given, is told how hard the claw squeezes (see HAPTICS in config.ts).
  */
-export function attachSim(http: Server | Http2SecureServer, source: SimHost | (() => Promise<SimHost>), log: (s: string) => void) {
+export function attachSim(http: Server | Http2SecureServer, source: SimHost | (() => Promise<SimHost>), log: (s: string) => void, haptics?: HapticsLink) {
   const current = typeof source === 'function' ? source : async () => source;
   let host: SimHost;
   const wss = new WebSocketServer({ noServer: true });
@@ -25,6 +30,7 @@ export function attachSim(http: Server | Http2SecureServer, source: SimHost | ((
   const stopLoop = () => {
     if (timer) clearInterval(timer);
     timer = null;
+    haptics?.rest();
   };
 
   const startLoop = () => {
@@ -37,6 +43,10 @@ export function attachSim(http: Server | Http2SecureServer, source: SimHost | ((
       host.advance((now - last) / 1000);
       last = now;
       report.busy += performance.now() - now;
+      if (haptics) {
+        if (now - heard < HAPTICS_QUIET_MS) haptics.set(host.robot.squeeze(HAPTICS.side));
+        else haptics.rest();
+      }
       if (now - sent >= SEND_EVERY_MS && operator?.readyState === WebSocket.OPEN) {
         sent = now;
         operator.send(JSON.stringify(host.snapshot()));
@@ -99,6 +109,7 @@ export function attachSim(http: Server | Http2SecureServer, source: SimHost | ((
 
   return () => {
     stopLoop();
+    haptics?.stop();
     http.off('upgrade', onUpgrade);
     for (const c of wss.clients) c.terminate();
   };
