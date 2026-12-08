@@ -9,6 +9,7 @@ import { MjImpactMonitor } from '../src/physics/mujoco/MjImpacts';
 import { attrs, shapeGeomAttrs, vec } from '../src/physics/mujoco/mjcf';
 import { MjRobot } from '../src/robot/MjRobot';
 import { zeroCommand } from '../src/app/Controls';
+import { CLUTCH, CART } from '../src/config';
 import { inZone } from '../src/task/CleanupTask';
 import { ROBOT, ROBOT_DYNAMICS } from '../src/config';
 import { sidedAngles, type ArmAngles } from '../src/robot/ArmIK';
@@ -26,6 +27,7 @@ const DT = 0.002;
 const worlds: MjWorld[] = [];
 afterEach(() => {
   while (worlds.length) worlds.pop()!.dispose();
+  CLUTCH.enabled = false; // the default: arms always follow
 });
 type Vec3 = [number, number, number];
 const shape = (kind: 'box' | 'cyl' | 'ball', c: Vec3, dims: { hx?: number; hy?: number; hz?: number; r?: number; hh?: number }, name = 'box', friction = 0.5): ShapeDef => ({
@@ -354,7 +356,8 @@ describe('MuJoCo robot (real robot.glb)', () => {
       run(w, robot, 2.5, { ...zeroCommand(), gripR: 1 }, watch);
       robot.root.updateMatrixWorld(true);
       const held = robot.j.TCP_R.getWorldPosition(new THREE.Vector3()).distanceTo(pos(prop.body));
-      expect(vmax, `${label} was flung`).toBeLessThan(0.8);
+      // a carried item moves with the hand; flung = faster than the hand itself can go
+      expect(vmax, `${label} was flung`).toBeLessThan(CART.speed + 0.2);
       expect(held, `${label} is no longer in the claw`).toBeLessThan(0.05);
     }
   });
@@ -389,7 +392,77 @@ describe('MuJoCo robot (real robot.glb)', () => {
     expect(maxWristSpeed).toBeLessThan(1.2);
   });
 
-  it('a paused arm waits, then resumes when the operator puts their hand back on it', async () => {
+  it('the robot hand keeps up with an operator hand moving at an ordinary pace', async () => {
+    const { w, robot } = await setup({ statics: [FLOOR()] });
+    restBoth(robot);
+    run(w, robot, 0.3);
+    const start = robot.wristInCarriage('R').pos.clone();
+    const dir = new THREE.Vector3(0.09, 0.14, -0.04).normalize(); // up and out, well within reach
+    robot.targets.wristQuat.R = robot.geo.wristRestQuat.R.clone();
+    // waving 8 cm each way once a second (peak 0.5 m/s)
+    let worst = 0;
+    for (let i = 0; i < 3 / DT; i++) {
+      const goal = start.clone().addScaledVector(dir, 0.08 * Math.sin(2 * Math.PI * i * DT));
+      robot.targets.wristPos.R = goal;
+      run(w, robot, DT);
+      worst = Math.max(worst, robot.wristInCarriage('R').pos.distanceTo(goal));
+    }
+    expect(worst, 'gap between the operator hand and the robot hand while waving (m)').toBeLessThan(0.045);
+    // a sudden 17 cm move: the robot hand is back on the operator's hand within 0.6 s
+    const goal = start.clone().addScaledVector(dir, 0.17);
+    robot.targets.wristPos.R = goal;
+    run(w, robot, 0.6);
+    expect(robot.wristInCarriage('R').pos.distanceTo(goal)).toBeLessThan(0.02);
+  });
+
+  it('raising a hand from the start pose past shoulder height: the robot hand stays with it all the way', async () => {
+    // on the way up the hand passes straight in front of the shoulder, where the shoulder's out/in
+    // joint would have to spin far for a tiny hand move; the hand must not wait for it
+    const { w, robot } = await setup({ statics: [FLOOR()] });
+    restBoth(robot);
+    run(w, robot, 0.3);
+    const start = { L: robot.wristInCarriage('L').pos.clone(), R: robot.wristInCarriage('R').pos.clone() };
+    for (const s of ['L', 'R'] as const) robot.targets.wristQuat[s] = robot.geo.wristRestQuat[s].clone();
+    const worst = { L: 0, R: 0 };
+    for (let i = 0; i < 1.6 / DT; i++) {
+      const up = Math.min(0.42, 0.35 * i * DT); // 42 cm up at 0.35 m/s, then hold
+      for (const s of ['L', 'R'] as const) robot.targets.wristPos[s] = start[s].clone().add(new THREE.Vector3(0, up, 0));
+      run(w, robot, DT);
+      for (const s of ['L', 'R'] as const) worst[s] = Math.max(worst[s], robot.wristInCarriage(s).pos.distanceTo(robot.targets.wristPos[s]!));
+    }
+    expect(worst.R, 'right hand: largest gap on the way up (m)').toBeLessThan(0.035);
+    expect(worst.L, 'left hand: largest gap on the way up (m)').toBeLessThan(0.035);
+    for (const s of ['L', 'R'] as const) expect(robot.wristInCarriage(s).pos.distanceTo(robot.targets.wristPos[s]!)).toBeLessThan(0.01);
+  });
+
+  it('an arm is never paused: pressed on a table it stays with the hand, and lifts as soon as the hand lifts', async () => {
+    const { w, robot } = await setup({ statics: [FLOOR(), box([0, 0.73, -0.55], [0.6, 0.02, 0.5], 'table')] });
+    restBoth(robot);
+    run(w, robot, 0.3);
+    robot.targets.wristQuat.R = robot.geo.wristRestQuat.R.clone();
+    robot.targets.wristPos.R = toC(robot, 0.27, 0.5, -0.5); // the operator's hand is under the table top
+    run(w, robot, 3.0); // the robot's hand has been stopped by the table for about 2 s
+    expect(robot.engaged.R).toBe(true);
+    const onTable = robot.wristInCarriage('R').pos.clone();
+    robot.targets.wristPos.R = onTable.clone().add(new THREE.Vector3(0, 0.15, 0));
+    run(w, robot, 1.5);
+    expect(robot.wristInCarriage('R').pos.y).toBeGreaterThan(onTable.y + 0.12);
+  });
+
+  it('an arm is never paused: a hand far from the robot hand is still followed', async () => {
+    const { w, robot } = await setup({ statics: [FLOOR()] });
+    restBoth(robot);
+    run(w, robot, 0.3);
+    const start = robot.wristInCarriage('R').pos.clone();
+    robot.targets.wristQuat.R = robot.geo.wristRestQuat.R.clone();
+    robot.targets.wristPos.R = start.clone().add(new THREE.Vector3(0, 0.1, -2)); // 2 m ahead: out of reach
+    run(w, robot, 1.5);
+    expect(robot.engaged.R).toBe(true);
+    expect(robot.wristInCarriage('R').pos.z).toBeLessThan(start.z - 0.1); // it reaches toward the hand
+  });
+
+  it('with the pause turned on: a paused arm waits, then resumes when the operator puts their hand back on it', async () => {
+    CLUTCH.enabled = true;
     const { w, robot } = await setup({ statics: [FLOOR(), box([0, 0.73, -0.55], [0.6, 0.02, 0.5], 'table')] });
     restBoth(robot);
     run(w, robot, 0.3);

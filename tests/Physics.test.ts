@@ -7,7 +7,7 @@ import { Robot } from '../src/robot/Robot';
 import { zeroCommand } from '../src/app/Controls';
 import { inZone } from '../src/task/CleanupTask';
 import { loadGlb } from './helpers/assets';
-import { ROBOT } from '../src/config';
+import { ROBOT, CART } from '../src/config';
 import { sidedAngles } from '../src/robot/ArmIK';
 
 let kitchen: THREE.Group;
@@ -324,7 +324,8 @@ describe('robot physics (real robot.glb)', () => {
       go(2.5, true);
       robot.root.updateMatrixWorld(true);
       const held = robot.j.TCP_R.getWorldPosition(new THREE.Vector3()).distanceTo(pos(prop.body));
-      expect(vmax, `${label} was flung`).toBeLessThan(0.8);
+      // a carried item moves with the hand; flung = faster than the hand itself can go
+      expect(vmax, `${label} was flung`).toBeLessThan(CART.speed + 0.2);
       expect(held, `${label} is no longer in the claw`).toBeLessThan(0.05);
     }
   });

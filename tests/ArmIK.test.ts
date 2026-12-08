@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { armFK, solveArm, mirrorQuat, mirrorVec, sidedAngles, type ArmAngles } from '../src/robot/ArmIK';
+import { armFK, solveArm, solveArmAtAbd, mirrorQuat, mirrorVec, sidedAngles, type ArmAngles } from '../src/robot/ArmIK';
 import { ROBOT } from '../src/config';
 
 // deterministic PRNG
@@ -99,5 +99,66 @@ describe('ArmIK', () => {
     const { wrist } = armFK(ROBOT.restArm);
     expect(wrist.z).toBeLessThan(-0.15); // forward
     expect(wrist.y).toBeLessThan(-0.15); // below shoulder
+  });
+
+  // The shoulder's out/in joint turns about the forward axis. For a hand close to that axis (straight
+  // in front of the shoulder) a tiny hand move needs a huge out/in swing, so the robot solves the
+  // other joints for whatever out/in angle the shoulder really has.
+  describe('solving the other joints for a given out/in angle', () => {
+    it('with the exact out/in angle it reaches the same pose as the full solver', () => {
+      for (let i = 0; i < 200; i++) {
+        const pose = randomPose();
+        const { wrist, hand } = armFK(pose);
+        const out = blank();
+        solveArmAtAbd(wrist, hand, 'R', pose.abd, out);
+        const fk = armFK(out);
+        expect(fk.wrist.distanceTo(wrist)).toBeLessThan(1e-4);
+        expect(fk.hand.angleTo(hand)).toBeLessThan(1e-3);
+        expect(out.abd).toBeCloseTo(pose.abd, 9);
+      }
+    });
+
+    it('with another out/in angle the hand is off only sideways, never by more than its distance from the axis', () => {
+      const q = new THREE.Quaternion();
+      for (let i = 0; i < 200; i++) {
+        // a hand a few centimetres from the shoulder's forward axis, 20 to 40 cm ahead
+        const r = rnd(0.002, 0.06);
+        const ang = rnd(-Math.PI, Math.PI);
+        const target = new THREE.Vector3(r * Math.cos(ang), r * Math.sin(ang), -rnd(0.2, 0.4));
+        const abd = rnd(-0.5, 0.5);
+        const out = blank();
+        solveArmAtAbd(target, q, 'R', abd, out);
+        const fk = armFK(out);
+        expect(out.abd).toBe(abd);
+        expect(fk.wrist.distanceTo(target)).toBeLessThan(r + 1e-4);
+        expect(Math.abs(fk.wrist.z - target.z)).toBeLessThan(0.01);
+      }
+    });
+
+    it('a hand passing 1 cm from the axis is followed with the out/in joint held still', () => {
+      const q = new THREE.Quaternion();
+      const out = blank();
+      let prev: ArmAngles | null = null;
+      for (let y = -0.15; y <= 0.15 + 1e-9; y += 0.005) {
+        const target = new THREE.Vector3(0.01, y, -0.31);
+        solveArmAtAbd(target, q, 'R', 0.05, out);
+        expect(armFK(out).wrist.distanceTo(target)).toBeLessThan(Math.hypot(0.01, y) + 1e-4); // never further off than the hand is from the axis
+        if (Math.abs(y) < 0.05) expect(armFK(out).wrist.distanceTo(target)).toBeLessThan(0.013);
+        // no joint jumps between neighbouring points on the way through
+        if (prev) for (const k of ['pitch', 'elbow'] as const) expect(Math.abs(out[k] - prev[k]), `${k} at y=${y.toFixed(3)}`).toBeLessThan(0.05);
+        prev = { ...out };
+      }
+    });
+
+    it('the left arm is the mirror of the right', () => {
+      const pose = randomPose();
+      const { wrist, hand } = armFK(pose);
+      const r = blank();
+      const l = blank();
+      solveArmAtAbd(wrist, hand, 'R', pose.abd, r);
+      solveArmAtAbd(mirrorVec(wrist.clone()), mirrorQuat(hand.clone()), 'L', -pose.abd, l);
+      const back = sidedAngles(l, 'L');
+      for (const k of Object.keys(r) as (keyof ArmAngles)[]) expect(back[k]).toBeCloseTo(r[k], 6);
+    });
   });
 });

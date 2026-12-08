@@ -5,7 +5,7 @@ import { SimHost } from '../server/SimHost';
 import { RemoteSim } from '../src/net/RemoteSim';
 import type { ClientMsg, ServerMsg } from '../src/net/protocol';
 import { zeroCommand } from '../src/app/Controls';
-import { ROBOT } from '../src/config';
+import { ROBOT, CLUTCH } from '../src/config';
 
 let kitchen: THREE.Group;
 let robotModel: THREE.Group;
@@ -16,6 +16,7 @@ beforeAll(async () => {
 
 const hosts: SimHost[] = [];
 afterEach(() => {
+  CLUTCH.enabled = false; // the default: arms always follow
   while (hosts.length) hosts.pop()!.dispose();
 });
 
@@ -148,7 +149,8 @@ describe('physics on the Mac, shown on the headset', () => {
     expect(sim.status(now() + 1000)).toBe('lost');
   });
 
-  it('passes bumps and arm pauses to the headset', async () => {
+  it('passes bumps and arm pauses (when the pause is turned on) to the headset', async () => {
+    CLUTCH.enabled = true;
     const { host, sim, run } = await pair();
     const got: string[] = [];
     sim.onBump = () => got.push('bump');

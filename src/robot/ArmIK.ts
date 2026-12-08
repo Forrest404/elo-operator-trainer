@@ -151,6 +151,65 @@ export function solveArm(
   return { reached: reachedPos && dc === d, elbowOut: useOut };
 }
 
+/**
+ * Solve the other five joints for a given shoulder out/in (abduction) angle `abd` (in `side`'s own
+ * convention). With that angle fixed the arm moves in one plane through the shoulder's forward axis,
+ * so the wrist goes to the point of that plane nearest the target: it is off sideways by at most the
+ * target's distance from the axis, and exact when `abd` is the exact angle.
+ *
+ * Used for a hand straight in front of the shoulder. There the exact out/in angle swings through up
+ * to 180 degrees for a hand move of a centimetre or two, and waiting for that swing would stall the hand.
+ */
+export function solveArmAtAbd(
+  target: THREE.Vector3,
+  targetQuat: THREE.Quaternion,
+  side: Side,
+  abd: number,
+  out: ArmAngles,
+  L1 = ROBOT.upperArm,
+  L2 = ROBOT.forearm,
+  lim: Limits = ROBOT.arm,
+): { reached: boolean } {
+  const t = target.clone();
+  const q = targetQuat.clone();
+  let a = abd;
+  if (side === 'L') {
+    mirrorVec(t);
+    mirrorQuat(q);
+    a = -abd;
+  }
+  // wrist = Rz(a) * (0, Y, Zc): Y is the target's (signed) distance from the axis within the plane
+  let Y = -t.x * Math.sin(a) + t.y * Math.cos(a);
+  let Zc = t.z;
+  let d = Math.hypot(Y, Zc);
+  if (d < 1e-6) (Y = -1), (Zc = 0), (d = 1);
+  const dc = clamp(d, Math.abs(L1 - L2) + 1e-3, L1 + L2 - 1e-4);
+  Y *= dc / d;
+  Zc *= dc / d;
+  const elbow = clamp(Math.acos(clamp((dc * dc - L1 * L1 - L2 * L2) / (2 * L1 * L2), -1, 1)), lim.elbow.min, lim.elbow.max);
+  const vy = -L1 - L2 * Math.cos(elbow);
+  const vz = -L2 * Math.sin(elbow);
+  let pitch = wrap(Math.atan2(Zc, Y) - Math.atan2(vz, vy));
+  if (pitch < lim.pitch.min - 0.5) pitch += Math.PI * 2; // keep continuous with the arm raised overhead
+  pitch = clamp(pitch, lim.pitch.min, lim.pitch.max);
+
+  forearmRotation(pitch, a, elbow, _qA);
+  _qA.invert().multiply(q);
+  _e.setFromQuaternion(_qA, 'YXZ');
+  out.pitch = pitch;
+  out.abd = a;
+  out.elbow = elbow;
+  out.roll = clamp(_e.y, lim.roll.min, lim.roll.max);
+  out.wristPitch = clamp(_e.x, lim.wristPitch.min, lim.wristPitch.max);
+  out.wristYaw = clamp(_e.z, lim.wristYaw.min, lim.wristYaw.max);
+  const reached = armFK(out, L1, L2).wrist.distanceTo(t) < 0.01;
+  if (side === 'L') {
+    sidedAngles(out, 'L', out);
+    out.abd = abd;
+  }
+  return { reached };
+}
+
 /** Fill `out` with the mirrored-for-side version of a right-arm pose (it is its own inverse). */
 export function sidedAngles(a: ArmAngles, side: Side, out: ArmAngles = { ...a }): ArmAngles {
   const s = side === 'L' ? -1 : 1;

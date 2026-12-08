@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ROBOT, CLUTCH, CART, MUJOCO, ROBOT_DYNAMICS, PHYSICS } from '../config';
-import { solveArm, sidedAngles, type ArmAngles, type Side } from './ArmIK';
+import { solveArm, solveArmAtAbd, sidedAngles, type ArmAngles, type Side } from './ArmIK';
 import type { RobotCommand } from '../app/Controls';
 import { stepAxis, type Axis, type MotorLimits } from './MotorProfile';
 import { Robot, ARM_KEYS, zeroArm, restArm, type ProbeGroup } from './Robot';
@@ -407,13 +407,13 @@ export class MjRobot extends Robot {
           lastT.copy(p);
         }
         const stuck = this.blockedTime[side] > CLUTCH.stuckTime && err > CLUTCH.blockedDist;
-        if (this.engaged[side] && (stuck || err > CLUTCH.maxDist)) {
+        if (CLUTCH.enabled && this.engaged[side] && (stuck || err > CLUTCH.maxDist)) {
           this.engaged[side] = false;
           // hold exactly where it is now (not where it was being pushed to)
           Object.assign(set, meas);
           for (const k of ARM_KEYS) va[k] = 0;
           this.onArmPaused(side, stuck ? 'stuck' : 'too far');
-        } else if (!this.engaged[side] && err < CLUTCH.resumeDist && angErr < CLUTCH.resumeAngle) {
+        } else if (!this.engaged[side] && (!CLUTCH.enabled || (err < CLUTCH.resumeDist && angErr < CLUTCH.resumeAngle))) {
           this.engaged[side] = true;
           this.onArmResumed(side);
         }
@@ -439,14 +439,28 @@ export class MjRobot extends Robot {
         _q.copy(hipQInv).multiply(c.quat);
         const r = solveArm(_v3, _q, side, _goal, this.geo.L1, this.geo.L2, R.arm, set);
         reached = r.reached;
-        // all joints move in sync (the hand path stays straight), within each motor's limits; pressing on
-        // something, the arm keeps only a gentle touch (contact detection)
+        // The shoulder's out/in joint turns about the forward axis, so its angle is set by which side of
+        // that axis the hand is on. A hand passing in front of the shoulder can need it to swing most of
+        // a half turn within a few centimetres, far faster than the motor can turn. If the other joints
+        // waited for it, the hand would stall. So the out/in joint follows at its own pace, and the
+        // other joints are solved for the angle it really has: the hand keeps moving, and is off only
+        // sideways, by less than its distance from the axis. Right on the axis the angle hardly matters,
+        // so there the joint is slowed down and does not chase it.
+        const fromAxis = Math.hypot(_v3.x, _v3.y);
+        const pace = clamp((fromAxis - CART.axisZone[0]) / (CART.axisZone[1] - CART.axisZone[0]), 0.05, 1);
+        const abdGoal = _goal.abd;
+        const abdLim = { vmax: LIMS.abd.vmax * pace, amax: LIMS.abd.amax * pace };
+        const abdNext = motor(set.abd, va.abd, abdGoal, abdLim, dt).pos;
+        solveArmAtAbd(_v3, _q, side, abdNext, _goal, this.geo.L1, this.geo.L2, R.arm);
+        _goal.abd = abdGoal;
+        // the other joints move in sync (the hand path stays straight), within each motor's limits; pressing
+        // on something, the arm keeps only a gentle touch (contact detection)
         const jointLead = touching.has(side) ? ROBOT_DYNAMICS.touchLead.arm : L.arm;
         let tMax = 0;
-        for (const k of ARM_KEYS) tMax = Math.max(tMax, Math.abs(_goal[k] - set[k]) / LIMS[k].vmax);
+        for (const k of ARM_KEYS) if (k !== 'abd') tMax = Math.max(tMax, Math.abs(_goal[k] - set[k]) / LIMS[k].vmax);
         for (const k of ARM_KEYS) {
-          const share = tMax > 1e-6 ? Math.abs(_goal[k] - set[k]) / LIMS[k].vmax / tMax : 1;
-          const lim = { vmax: LIMS[k].vmax * Math.max(0.05, share), amax: LIMS[k].amax * Math.max(0.05, share) };
+          const share = tMax > 1e-6 ? Math.min(1, Math.abs(_goal[k] - set[k]) / LIMS[k].vmax / tMax) : 1;
+          const lim = k === 'abd' ? abdLim : { vmax: LIMS[k].vmax * Math.max(0.05, share), amax: LIMS[k].amax * Math.max(0.05, share) };
           const m = motor(set[k], va[k], _goal[k], lim, dt);
           const lo = meas[k] - jointLead;
           const hi = meas[k] + jointLead;

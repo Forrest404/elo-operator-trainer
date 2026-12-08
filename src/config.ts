@@ -30,9 +30,9 @@ export const ROBOT = {
     wristYaw: { min: -90 * D, max: 90 * D },
     /** Servo-like motor limits (rad/s, rad/s^2): shoulder joints, elbow, and the three wrist joints. */
     motor: {
-      shoulder: { vmax: 75 * D, amax: 300 * D },
-      elbow: { vmax: 90 * D, amax: 360 * D },
-      wrist: { vmax: 120 * D, amax: 480 * D },
+      shoulder: { vmax: 150 * D, amax: 1200 * D },
+      elbow: { vmax: 180 * D, amax: 1440 * D },
+      wrist: { vmax: 240 * D, amax: 1920 * D },
     },
   },
   /** Arm pose the operator aligns their hands to before starting. */
@@ -156,11 +156,16 @@ export const ROBOT_DYNAMICS = {
 };
 
 /**
- * "Put it back": if an arm is stuck on something, or the operator's hand gets too far from it,
- * the arm stops and waits. It never races to catch up. It resumes when the operator puts their
- * hand back on the robot's hand.
+ * "Put it back" (off by default): if an arm is stuck on something, or the operator's hand gets too
+ * far from it, the arm stops and waits, and resumes when the operator puts their hand back on the
+ * robot's hand. With it off, an arm always follows its controller: stopped by something it keeps a
+ * gentle touch, and it comes back to the hand at CART.speed as soon as it is free.
  */
 export const CLUTCH = {
+  /** false: the arms always follow the controllers. true: they pause as described above.
+   *  MuJoCo only. The lighter engine (Rapier, website opened inside the headset) always pauses:
+   *  without the pause its arm stutters against obstacles. */
+  enabled: false,
   /** Pause when the arm is blocked and the hand target is this far (m) from the robot's hand. */
   blockedDist: 0.1,
   /** ...for at least this long (s), so brushing a surface for a moment doesn't pause it. */
@@ -175,13 +180,19 @@ export const CLUTCH = {
 /** Cartesian hand servoing: how the robot's hand follows the operator's hand. */
 export const CART = {
   /** Max hand speed (m/s) along a straight line toward the operator's hand. */
-  speed: 0.6,
+  speed: 1.2,
   /** Max hand turning rate (rad/s). */
-  turnRate: 3.0,
+  turnRate: 6.0,
   /** The command point never runs more than this (m) ahead of the real hand. */
-  maxLead: 0.06,
+  maxLead: 0.1,
   /** ...and no more than this (m) while sliding along something. */
   slideLead: 0.02,
+  /**
+   * A hand straight in front of the shoulder (m from the shoulder's forward axis). The shoulder's
+   * out/in joint turns at full speed when the hand is further from the axis than the second number,
+   * and all but holds still when it is closer than the first.
+   */
+  axisZone: [0.03, 0.1],
 };
 
 export const OPERATOR = {
@@ -193,6 +204,8 @@ export const OPERATOR = {
   hipToEye: 0.72,
   /** Lean smaller than this (rad, ~3 deg) is treated as normal head sway. */
   leanDeadzone: 0.05,
+  /** Keyboard play: the key-driven hand never gets further than this (m) from the robot's hand. */
+  desktopLeash: 0.08,
   /** Chase camera offset behind/above the robot (carriage frame). */
   chaseOffset: { x: 0.25, y: 0.6, z: 1.15 },
 };

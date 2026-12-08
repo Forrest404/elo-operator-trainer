@@ -15,6 +15,7 @@ import { stowedItems } from './render/stowed';
 import { plainGlass } from './render/glass';
 import { startScreen } from './app/startScreen';
 import { pickEngine } from './app/engine';
+import { leashed } from './app/leash';
 import { fixedCastNoShadows } from './render/shadows';
 import { buildWorldXml } from './physics/mujoco/buildWorldXml';
 import { MjWorld } from './physics/mujoco/MjWorld';
@@ -647,13 +648,15 @@ async function main() {
       cmd = zeroCommand();
     }
     robot.grip = { L: cmd.gripL, R: cmd.gripR };
-    // Desktop: there's no real hand to put back, so a paused arm's virtual hand snaps back onto the
-    // robot's hand (the hands simply stop at contact). In VR the operator puts their hand back.
+    // Desktop: the hands are moved by keys, so nothing stops them when the robot's hand is stopped by a
+    // table. Keep each on a short leash from the robot's hand (and right on it while that arm is paused).
     if (!xr && state === 'run') {
       for (const s of SIDES) {
-        if (robot.engaged[s]) continue;
-        const w = robot.wristInCarriage(s).pos.clone().sub(calOffset[s]).applyMatrix4(calib.Oinv);
-        desktop.snapHand(HAND[s], w);
+        const tp = robot.targets.wristPos[s];
+        if (!tp) continue;
+        const w = robot.wristInCarriage(s).pos.clone();
+        const to = robot.engaged[s] ? leashed(tp, w, OPERATOR.desktopLeash) : w;
+        if (to) desktop.snapHand(HAND[s], to.sub(calOffset[s]).applyMatrix4(calib.Oinv));
       }
     }
 
