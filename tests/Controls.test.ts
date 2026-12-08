@@ -44,6 +44,13 @@ describe('app flow', () => {
     expect(t.next).toBe('run');
     expect(t.calibrate).toBe(true);
   });
+  it('without a headset there are no hands to line up: the align step passes on its own', () => {
+    const t = transition('align', press({}), { ...ctx, aligned: true, autoAlign: true });
+    expect(t.next).toBe('run');
+    expect(t.calibrate).toBe(true);
+    expect(transition('align', press({}), { ...ctx, aligned: false, autoAlign: true }).next).toBe('align');
+    expect(transition('align', press({}), { ...ctx, aligned: true }).next).toBe('align'); // in a headset, A is still needed
+  });
   it('A while running does not change state (it moves the shaft)', () => {
     expect(transition('run', press({ a: true }), ctx).next).toBe('run');
   });

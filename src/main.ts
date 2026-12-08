@@ -13,6 +13,7 @@ import { closeParts, mjParts } from './physics/mujoco/mjParts';
 import { showPart, shutParts, viewParts, type ViewPart } from './physics/parts';
 import { stowedItems } from './render/stowed';
 import { plainGlass } from './render/glass';
+import { startScreen } from './app/startScreen';
 import { fixedCastNoShadows } from './render/shadows';
 import { buildWorldXml } from './physics/mujoco/buildWorldXml';
 import { MjWorld } from './physics/mujoco/MjWorld';
@@ -398,8 +399,10 @@ async function main() {
 
   // ------------------------------------------------------------------ XR session
   const xrSupported = await navigator.xr?.isSessionSupported('immersive-vr').catch(() => false);
-  if (!xrSupported) {
-    // No headset: install Meta's WebXR emulator so "Enter VR" still works for testing.
+  // No headset, while developing (or with ?emulate): install Meta's WebXR emulator so "Enter VR"
+  // still works for testing. Visitors to the hosted app without a headset just get the desktop mode.
+  const emulate = !xrSupported && (import.meta.env.DEV || new URLSearchParams(location.search).has('emulate'));
+  if (emulate) {
     const { XRDevice, metaQuest3 } = await import('iwer');
     const device = new XRDevice(metaQuest3);
     device.installRuntime({ forceInstall: true } as any);
@@ -407,7 +410,7 @@ async function main() {
     new DevUI(device);
     (window as any).xrDevice = device;
   }
-  document.body.appendChild(VRButton.createButton(renderer));
+  if (xrSupported || emulate) document.body.appendChild(VRButton.createButton(renderer));
   // Launched as the installed Quest app: the icon tap counts as the user gesture, so go straight into VR.
   const isQuestApp = (window as any).getDigitalGoodsService !== undefined || matchMedia('(display-mode: standalone)').matches;
   if (isQuestApp && xrSupported) {
@@ -437,7 +440,32 @@ async function main() {
   let yawPending = true;
 
   buildHelp();
-  loadingEl.remove();
+  // the start screen: on a headset Start goes into VR (the menu and hand line-up continue there);
+  // anywhere else it starts the drill straight away, driven from the keyboard
+  let pageStart = false;
+  const startUi = startScreen();
+  const VR_SESSION = { optionalFeatures: ['local-floor', 'bounded-floor', 'layers'] };
+  startUi.ready(
+    async () => {
+      if (xrSupported) {
+        try {
+          await renderer.xr.setSession(await navigator.xr!.requestSession('immersive-vr', VR_SESSION));
+        } catch (e) {
+          console.warn('could not enter VR', e);
+          startUi.status('Could not start VR. Check the headset allows it for this page, then press Start again.');
+          return;
+        }
+      } else pageStart = true;
+      startUi.hide();
+    },
+    xrSupported
+      ? 'Start opens the trainer in VR.'
+      : matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches
+        ? 'This needs a keyboard and mouse, or a Meta Quest headset.'
+        : 'Keyboard: WASD to drive, IJKL to move the hand, M to squeeze the claw. The full list is at the top right. On a Meta Quest, open this page in its browser.',
+  );
+  renderer.xr.addEventListener('sessionstart', () => startUi.hide());
+  renderer.xr.addEventListener('sessionend', () => startUi.show());
   addEventListener('resize', () => {
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
@@ -541,7 +569,8 @@ async function main() {
     }
 
     // --- menu pointer
-    let startClicked = false;
+    let startClicked = pageStart && state === 'menu';
+    pageStart = false;
     const activePanel = state === 'menu' ? menu : null;
     if (activePanel) {
       if (xr && xrInput.rays.right) {
@@ -566,7 +595,7 @@ async function main() {
 
     // --- app state machine
     const prev = state;
-    const t = transition(state, edges.pressed, { startClicked, aligned });
+    const t = transition(state, edges.pressed, { startClicked, aligned, autoAlign: !xr });
     state = t.next;
     if (t.resetWorld) resetWorld();
     if (state === 'align' && prev !== 'align') {
@@ -819,7 +848,7 @@ function buildHelp() {
   el.innerHTML =
     '<b>Desktop controls</b><table>' +
     DESKTOP_HELP.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('') +
-    '</table><p>On a Quest: open this page in the browser and press <b>Enter VR</b>.</p>';
+    '</table><p>On a Quest: open this page in the headset\'s browser and press <b>Start</b>.</p>';
 }
 
 // Offline: cache the whole simulator on the device (production builds only). The first launch with

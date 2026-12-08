@@ -10,7 +10,16 @@
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1d21; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
       canvas { display: block; touch-action: none; }
-      #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font-size: 20px; letter-spacing: 0.02em; }
+      #start { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(20, 22, 26, 0.6); z-index: 10; }
+      #start[hidden] { display: none; }
+      #start .card { width: min(420px, calc(100vw - 48px)); padding: 28px; border-radius: 14px; background: #1b1d21; color: #e8e8e8; text-align: center; }
+      #start h1 { margin: 0 0 8px; font-size: 22px; font-weight: 600; color: #fff; }
+      #start h1 b { color: #F0561C; }
+      #start p { margin: 0; font-size: 14px; line-height: 1.5; color: #bbb; }
+      #start-btn { margin: 22px 0 14px; padding: 12px 44px; border: 0; border-radius: 999px; background: #F0561C; color: #fff; font: 600 17px system-ui, -apple-system, Segoe UI, Roboto, sans-serif; cursor: pointer; }
+      #start-btn:disabled { background: #444850; color: #9a9da3; cursor: default; }
+      #start-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+      #loading { min-height: 3em; font-size: 13px; }
       #help { position: fixed; top: 12px; right: 12px; max-width: 340px; padding: 12px 14px; border-radius: 12px;
               background: rgba(20, 22, 26, 0.72); color: #e8e8e8; font-size: 12px; line-height: 1.45; pointer-events: none; }
       #help b { color: #F0561C; }
@@ -19,7 +28,14 @@
     </style>
   </head>
   <body>
-    <div id="loading">Loading…</div>
+    <div id="start">
+      <div class="card">
+        <h1><b>ELO</b> Operator Trainer</h1>
+        <p>Drive a robot round a kitchen. Put the trash in the bin and the dishes in the sink.</p>
+        <button id="start-btn" disabled>Start</button>
+        <p id="loading">Loading…</p>
+      </div>
+    </div>
     <div id="help"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

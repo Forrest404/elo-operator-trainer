@@ -52,13 +52,18 @@ export interface Transition {
  * X returns to the menu from anywhere. A only starts the sim on the Align screen;
  * while running, A/B drive the shaft instead.
  */
-export function transition(state: AppState, e: ButtonEdges['pressed'], ctx: { startClicked: boolean; aligned: boolean }): Transition {
+export function transition(
+  state: AppState,
+  e: ButtonEdges['pressed'],
+  /** autoAlign: no headset, so no hands to line up: the Align step passes as soon as it is aligned */
+  ctx: { startClicked: boolean; aligned: boolean; autoAlign?: boolean },
+): Transition {
   if (e.x && state !== 'menu') return { next: 'menu' };
   switch (state) {
     case 'menu':
       return ctx.startClicked || e.a ? { next: 'align', resetWorld: true } : { next: 'menu' };
     case 'align':
-      return e.a && ctx.aligned ? { next: 'run', calibrate: true } : { next: 'align' };
+      return (e.a || ctx.autoAlign) && ctx.aligned ? { next: 'run', calibrate: true } : { next: 'align' };
     case 'run':
       return { next: 'run', toggleCamera: e.y };
   }

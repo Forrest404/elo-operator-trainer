@@ -15,7 +15,10 @@ It opens from a link in the Quest browser, so there's nothing to install.
    ```
 2. In the Quest browser, open `https://<this-mac's-LAN-IP>:5173`. Accept the certificate warning
    (it's a local self‑signed certificate), then tap **Enter VR**.
-3. For a hosted version, run `npm run build` and upload `dist/` to any HTTPS static host.
+3. For a hosted version, run `npm run build` and upload `dist/` to any HTTPS static host. The page opens on a
+   Start button: in a headset it goes into VR, anywhere else it starts the drill on the keyboard.
+   The public copy is at https://elo-kitchen-trainer.vercel.app (to update it: copy `dist/` into
+   `.deploy/elo-kitchen-trainer/` and run `npx vercel@latest deploy --prod` there).
 
 ## Physics on the Mac
 
