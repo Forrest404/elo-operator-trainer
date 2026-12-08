@@ -11,6 +11,7 @@ import { MjRobot } from './robot/MjRobot';
 import { readSceneMeta } from './physics/sceneMeta';
 import { closeParts, mjParts } from './physics/mujoco/mjParts';
 import { showPart, viewParts, type ViewPart } from './physics/parts';
+import { stowedItems } from './render/stowed';
 import { buildWorldXml } from './physics/mujoco/buildWorldXml';
 import { MjWorld } from './physics/mujoco/MjWorld';
 import { mjProps } from './physics/mujoco/mjProps';
@@ -100,7 +101,14 @@ async function main() {
     if (!m.isMesh) return;
     m.receiveShadow = true;
     m.castShadow = !/Wall|Floor|Ceiling|Backsplash|Win_View|Light/.test(m.name);
-    const mat = m.material as THREE.MeshStandardMaterial;
+    const mat = m.material as THREE.MeshPhysicalMaterial;
+    // refractive glass (the scanned wine bottles) makes three.js draw the whole scene twice a frame:
+    // plain see-through glass looks the same at arm's length
+    if (mat?.transmission > 0) {
+      mat.opacity = 0.35 + 0.4 * (1 - mat.transmission);
+      mat.transmission = 0;
+      mat.transparent = true;
+    }
     if (mat?.transparent) mat.depthWrite = false;
   });
   scene.add(kitchen);
@@ -203,10 +211,13 @@ async function main() {
   props.forEach((p) => p.object.traverse((o) => ((o as THREE.Mesh).isMesh ? ((o.castShadow = true), (o.receiveShadow = true)) : 0)));
   props.forEach((p) => mergeRigid(p.object, () => false)); // e.g. a chair: 8 meshes -> 3
   partViews.forEach((p) => {
-    p.object.traverse((o) => ((o as THREE.Mesh).isMesh ? ((o.castShadow = true), (o.receiveShadow = true)) : 0));
+    if (!baked) p.object.traverse((o) => ((o as THREE.Mesh).isMesh ? ((o.castShadow = true), (o.receiveShadow = true)) : 0));
     mergeRigid(p.object, () => false);
   });
 
+  // what is shut away in the cupboards is not drawn until its door opens
+  const stowed = stowedItems(partViews, props);
+  console.info(`stowed: ${stowed.count} items start behind shut doors`);
   scene.add(robotGltf.scene);
 
   // ------------------------------------------------------------------ operator + UI
@@ -633,6 +644,7 @@ async function main() {
       p.object.quaternion.slerpQuaternions(p.prev.quat, tmpQ.set(ro.x, ro.y, ro.z, ro.w), alpha);
     }
     scene.updateMatrixWorld();
+    stowed.update();
     const C = robot.carriageMatrix();
     anchor.matrix.copy(C);
     anchor.matrixWorldNeedsUpdate = true;

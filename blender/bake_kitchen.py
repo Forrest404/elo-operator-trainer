@@ -19,7 +19,7 @@ What it makes:
 """
 import bpy, bmesh, json, math, os, sys, time
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import importlib, common
@@ -196,6 +196,30 @@ for i, objs in enumerate(ATLASES):
     log('unwrapped atlas', i)
 
 # ---------------- bake ----------------
+# Doors and drawers open in the app, so the light baked into the cupboards must not be the dark of
+# a shut cupboard: the room and cabinets are baked with the doors and drawers left out, and the
+# doors and drawers themselves part-open (their backs then face the room, as they will when seen).
+PART_ROOTS = [o for o in parts.objects if o.name.startswith('PART_') and 'joint' in o]
+PART_OBJS = [o for o in parts.all_objects if o.type == 'MESH']
+CLOSED = {}  # kept here, not on the objects, where it would end up in the glTF extras
+
+
+def pose_parts(opened):
+    for e in PART_ROOTS:
+        if not opened:
+            e.matrix_basis = CLOSED[e.name]
+            continue
+        CLOSED[e.name] = e.matrix_basis.copy()
+        gx, gy, gz = e['axis']
+        axis = Vector((gx, -gz, gy))  # glTF axes back to Blender's
+        travel = e['range'][1]
+        if e['joint'] == 'hinge':
+            e.matrix_basis = e.matrix_basis @ Matrix.Rotation(min(travel, math.radians(70)), 4, axis)
+        else:
+            e.matrix_basis = e.matrix_basis @ Matrix.Translation(axis * travel * 0.8)
+    bpy.context.view_layer.update()
+
+
 images = []
 for i, objs in enumerate(ATLASES):
     img = bpy.data.images.new(f'LM{i}', SIZE, SIZE, alpha=True, float_buffer=True)
@@ -210,6 +234,12 @@ for i, objs in enumerate(ATLASES):
         n.image = img
         n.select = True
         nodes.active = n
+    is_parts = i == 3
+    if is_parts:
+        pose_parts(True)
+    else:
+        for o in PART_OBJS:
+            o.hide_render = True
     # Cycles bakes object by object, with a fixed cost each: bake one joined copy of the atlas instead
     # (modifiers applied, world space), with the originals hidden so they don't shadow the copy
     dg = bpy.context.evaluated_depsgraph_get()
@@ -231,6 +261,11 @@ for i, objs in enumerate(ATLASES):
                         use_clear=True, target='IMAGE_TEXTURES')
     for o in objs:
         o.hide_render = False
+    if is_parts:
+        pose_parts(False)
+    else:
+        for o in PART_OBJS:
+            o.hide_render = False
     bpy.data.objects.remove(joined)
     log(f'baked atlas {i} in {time.time() - t:.0f}s')
 

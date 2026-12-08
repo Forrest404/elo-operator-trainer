@@ -106,7 +106,9 @@ export async function applyBakedLighting(kitchen: THREE.Object3D, renderer: THRE
     let m = cache.get(key);
     if (!m) cache.set(key, (m = bakedMaterial(mesh.material, maps[i], atlases[i].scale * Math.PI)));
     mesh.material = m;
+    // its shadows are in the bake; only the robot and loose items cast live ones
     mesh.receiveShadow = false;
+    mesh.castShadow = false;
     meshes++;
     if (SHADOW_CATCHERS.test(mesh.name) || SHADOW_CATCHERS.test(mesh.parent?.name ?? '')) catchers.push(mesh);
   });

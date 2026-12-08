@@ -453,9 +453,11 @@ def banana(x, y, z):
 
 
 # ---------------- Poly Haven models ----------------
-def ph_model(asset, name, loc, col=K, rot_z=0.0, scale=1.0, height=None):
+def ph_model(asset, name, loc, col=K, rot_z=0.0, scale=1.0, height=None, max_tris=2500):
     """Import a Poly Haven glTF model as one object, standing with its base centred at loc.
-    `height` rescales it to that height (m). Returns the object and its size (x, y, z)."""
+    `height` rescales it to that height (m). Returns the object and its size (x, y, z).
+    Scans are dense (one plant pot is 59k triangles): each part is decimated to at most `max_tris`
+    for the Quest, except leaf cards, which a decimator would shred."""
     path_dir = os.path.join(PH_DIR, 'models', asset)
     path = next(os.path.join(path_dir, f) for f in os.listdir(path_dir) if f.endswith('.gltf'))
     before = set(bpy.data.objects)
@@ -469,6 +471,15 @@ def ph_model(asset, name, loc, col=K, rot_z=0.0, scale=1.0, height=None):
         o.select_set(True)
     bpy.context.view_layer.objects.active = meshes[0]
     bpy.ops.object.parent_clear(type='CLEAR_KEEP_TRANSFORM')
+    for m in meshes:
+        tris = sum(len(p.vertices) - 2 for p in m.data.polygons)
+        leafy = any('leaves' in (s.material.name if s.material else '') for s in m.material_slots)
+        if tris > max_tris and not leafy:
+            mod = m.modifiers.new('Decimate', 'DECIMATE')
+            mod.ratio = max_tris / tris
+            mod.use_collapse_triangulate = True
+            with bpy.context.temp_override(object=m, active_object=m):
+                bpy.ops.object.modifier_apply(modifier=mod.name)
     if len(meshes) > 1:
         bpy.ops.object.join()
     o = bpy.context.active_object
