@@ -91,12 +91,11 @@ async function main() {
   }
 
   // ------------------------------------------------------------------ assets + physics
-  // physics engine (see pickEngine): the Mac that served this page, or on this device MuJoCo
-  // (computers) or Rapier (Quest); ?physics=mujoco|rapier overrides
+  // physics engine (see pickEngine): MuJoCo, on the computer that served this page or on this
+  // device; ?physics=rapier picks the lighter engine
   const ENGINE = pickEngine({
     mac: import.meta.env.VITE_PHYSICS === 'mac',
     query: new URLSearchParams(location.search).get('physics'),
-    quest: IS_QUEST,
   });
   setLoading('Loading physics…');
   if (ENGINE === 'rapier') await initRapier();

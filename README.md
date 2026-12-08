@@ -143,9 +143,9 @@ headset can drive at a time.
   with `Ctrl + C` in its window, or run `npm run headset -- 5180`.
 - **`npm run headset` keeps waiting for the headset.** Check the cable carries data (some only charge),
   that developer mode is on, and that you chose Allow inside the headset.
-- **Cupboards and drawers do not open.** They open on a computer and in "Use it with a Meta Quest". They
-  stay shut if you open the website link directly in the headset, because the headset is not fast enough
-  to do that physics on its own.
+- **It runs slowly when you open the website link directly in the headset.** There the headset does the
+  physics itself. Use "Use it with a Meta Quest" above so your laptop does it, or add `?physics=rapier`
+  to the end of the link for lighter physics (cupboards and drawers then stay shut).
 
 ## Changing the trainer
 

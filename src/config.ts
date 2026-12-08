@@ -163,8 +163,8 @@ export const ROBOT_DYNAMICS = {
  */
 export const CLUTCH = {
   /** false: the arms always follow the controllers. true: they pause as described above.
-   *  MuJoCo only. The lighter engine (Rapier, website opened inside the headset) always pauses:
-   *  without the pause its arm stutters against obstacles. */
+   *  MuJoCo only. The lighter engine (Rapier, only used with ?physics=rapier in the link) always
+   *  pauses: without the pause its arm stutters against obstacles. */
   enabled: false,
   /** Pause when the arm is blocked and the hand target is this far (m) from the robot's hand. */
   blockedDist: 0.1,
