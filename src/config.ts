@@ -234,12 +234,13 @@ export const HAPTICS = {
   side: 'R' as 'L' | 'R',
   /** where the control program listens */
   url: 'http://127.0.0.1:8740',
-  /** maximum torque (motor volts) while the claw holds nothing. 0 = the motor does not push at all.
+  /** maximum torque (motor volts) while the claw holds nothing, so the trigger resists from the start
+   *  of the pull. 0 = the motor does not push until the claw touches something.
    *  (Measured on the 2804 motor: below about 1 V its spring cannot pull the shaft back to its rest
    *  position past the motor's notches.) */
-  freeVolts: 0,
-  /** maximum torque (motor volts) at the hardest squeeze. 3 is the most the motor's firmware allows. */
-  maxVolts: 3.0,
+  freeVolts: 2.5,
+  /** maximum torque (motor volts) at the hardest squeeze. 6 is the most the motor's firmware allows (it eases long pushes to 4 V). */
+  maxVolts: 6.0,
   /** how far (m) a jaw must be held back from where the trigger wants it before the claw counts as
    *  holding something. A jaw moving freely pushes as if held back 0.7 mm, so less than this would
    *  make an empty claw read as a light grip. */
@@ -260,7 +261,7 @@ export const HAPTICS = {
   /** the spring the motor is kept at: stiffness (volts per radian) and damping (volts per rad/s).
    *  Measured with a hand on the shaft: at stiffness 20 with damping 0.03 it rings around its centre
    *  at 3 V until the board cuts it off. Firm and well damped does not. */
-  stiffness: 40,
+  stiffness: 60,
   damping: 0.2,
   /** true: a stopped spring (never started, or cut off by one of the board's own checks) is started
    *  again once the claw is empty, with the torque at freeVolts. false: only its own page starts it. */
