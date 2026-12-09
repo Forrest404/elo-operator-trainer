@@ -261,3 +261,35 @@ def test_a_patch_of_floor_the_scan_missed_inside_the_room_is_still_free():
     assert free[i, k]
     assert not any(b.name.startswith("Edge") and abs(b.centre[0] - 1.0) < 0.6 and abs(b.centre[2] - 1.6) < 0.6
                    for b in G.boxes_for_physics(cols, free))
+
+
+def test_low_bumps_on_the_floor_are_flat_floor():
+    """The floor is one flat plane: anything lower than BUMP on it (scan noise, a cable, a rug's
+    edge, a skirting board) is driven over, not walled off."""
+    pts, _, _ = made_up_room()
+    rng = np.random.default_rng(7)
+    bump = surface(rng, [0.8, 0.12, 1.4], [1.2, 0.12, 1.8], 800)  # a 12 cm high lump
+    skirting = surface(rng, [0.0, 0.0, 0.6], [0.06, 0.15, 3.5], 3000)  # along a wall
+    cols = G.columns(np.concatenate([pts, bump, skirting]))
+    free = G.free_floor(cols)
+    i, k = cols.grid.cell_of(1.0, 1.6)
+    assert free[i, k]
+    assert not any(b.name.startswith("Solid") and b.centre[1] + b.half[1] < G.BUMP
+                   for b in G.boxes_for_physics(cols, free))
+
+
+def test_a_narrow_room_still_gets_a_start():
+    """A 0.8 m strip of floor (beside a bed, say) is room enough for the 0.55 m robot."""
+    rng = np.random.default_rng(8)
+    parts = [
+        surface(rng, [0, 0, 0], [0.8, 0, 4], 20000),
+        surface(rng, [0, 0, 0], [0, 2.4, 4], 15000),
+        surface(rng, [0.8, 0.6, 0], [2.6, 0.6, 4], 20000),  # a bed filling the rest
+        surface(rng, [2.6, 0, 0], [2.6, 2.4, 4], 15000),
+        surface(rng, [0, 0, 0], [2.6, 2.4, 0], 8000),
+        surface(rng, [0, 0, 4], [2.6, 2.4, 4], 8000),
+    ]
+    cols = G.columns(np.concatenate(parts))
+    free = G.free_floor(cols)
+    s = G.place(cols, free, robot_radius=0.3, reach=(0.35, 1.05), arm_reach=0.6)
+    assert 0.25 < s.spawn[0] < 0.55

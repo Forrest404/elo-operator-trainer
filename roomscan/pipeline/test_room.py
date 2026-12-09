@@ -114,3 +114,27 @@ def test_a_room_with_nothing_at_claw_height_fails_clearly():
     pts, cams, down = random_frame(pts[keep], cams, down, scale=0.8, seed=4)
     with pytest.raises(ValueError, match="no table or worktop"):
         R.build_layout(pts, cams, down, photos=24)
+
+
+def test_the_mesh_floor_is_flattened_but_furniture_is_left_alone():
+    boxes = [{"name": "Solid0", "centre": [0.0, 0.45, 0.0], "half": [0.5, 0.45, 0.5]},
+             {"name": "Edge1", "centre": [3.0, 0.6, 0.0], "half": [0.1, 0.6, 2.0]}]
+    v = np.array([[2.0, 0.07, 1.0],    # a bump on the floor
+                  [2.0, -0.04, 1.5],   # floor scanned a little low
+                  [0.2, 0.10, 0.2],    # the bottom of the box's furniture
+                  [2.0, 0.60, 1.0],    # something higher than a bump
+                  [3.0, 0.10, 0.0]])   # inside an invisible edge wall: still floor
+    out = R.flatten_floor(v, boxes)
+    assert out[[0, 1, 4], 1].tolist() == [0.0, 0.0, 0.0]
+    assert out[2, 1] == pytest.approx(0.10) and out[3, 1] == pytest.approx(0.60)
+
+
+def test_a_flat_floor_fills_the_holes_under_the_scan():
+    layout = {"floor": {"min": [-1.0, -2.0], "max": [3.0, 1.0]}}
+    v, f, c = R.floor_patch(layout, np.array([0.5, 0.4, 0.3]))
+    assert v[:, 1].max() < 0 and v[:, 1].min() > -0.01
+    assert v[:, 0].min() == -1.0 and v[:, 0].max() == 3.0 and v[:, 2].min() == -2.0 and v[:, 2].max() == 1.0
+    assert f.shape == (2, 3) and np.allclose(c, [0.5, 0.4, 0.3])
+    # facing up, so it shows from above
+    a, b, d = v[f[0]]
+    assert np.cross(b - a, d - a)[1] > 0

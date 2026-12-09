@@ -55,6 +55,9 @@ CEILING_RANGE = (2.2, 3.2)
 #: a floor plane with this share of the scan more than 15 cm below it is a bed or a table hiding the real
 #: floor (about 20% for a bed in a small room); reflections in a shiny floor and stray points give 4-8%
 HIDDEN_FLOOR = 0.12
+#: the floor is one flat plane: anything standing lower than this on it (scan noise, a cable, a
+#: rug's edge, a skirting board) is floor the robot drives over, never a box
+BUMP = 0.2
 
 
 # --------------------------------------------------------------------------- planes, floor, up
@@ -336,6 +339,7 @@ def columns(pts: np.ndarray, margin: float = 0.2) -> Columns:
     # one stray point above the floor is not furniture: drop lone cells. (No smoothing of the tops here:
     # a 3x3 median across a wall one or two cells thick mixes in the empty floor beside it; the
     # tops are evened out per piece of furniture in boxes_for_physics.)
+    base_top[base_top < BUMP] = 0.0
     solid = ndimage.binary_opening(base_top > 0, structure=np.ones((2, 2)))
     base_top = np.where(solid, base_top, 0.0)
     return Columns(grid=grid, floor_seen=floor_seen, base_top=base_top, overhead=overhead)
@@ -344,7 +348,7 @@ def columns(pts: np.ndarray, margin: float = 0.2) -> Columns:
 def free_floor(cols: Columns) -> np.ndarray:
     """Cells the robot may drive on: floor that was seen, plus any unseen patch that seen floor and
     furniture surround (the scan missed it, but it is inside the room), with nothing standing on it."""
-    standing = cols.base_top > 0.05
+    standing = cols.base_top > 0
     seen = ndimage.binary_closing(cols.floor_seen, structure=np.ones((5, 5)))
     inside = ndimage.binary_fill_holes(seen | standing)
     return inside & ~standing
@@ -507,9 +511,11 @@ def place(cols: Columns, free: np.ndarray, robot_radius: float, reach: tuple[flo
     g = cols.grid
     rng = np.random.default_rng(seed)
     clear = ndimage.distance_transform_edt(free) * CELL
-    need = robot_radius + 0.15
+    # the start: the widest open floor. A narrow room (a strip beside a bed) is fine as long as the
+    # robot fits with a few cm to spare.
+    need = robot_radius + 0.05
     if clear.max() < need:
-        raise ValueError(f"not enough free floor: the robot needs a clear circle {2 * need:.1f} m wide")
+        raise ValueError(f"not enough free floor: the robot needs a clear strip {2 * need:.1f} m wide")
     si, sk = np.unravel_index(int(np.argmax(clear)), clear.shape)
     sx, sz = g.centre(si, sk)
 

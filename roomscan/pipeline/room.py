@@ -145,3 +145,26 @@ def build_layout(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, photos
         "notes": notes,
     }
     return layout, M
+
+
+def flatten_floor(v: np.ndarray, boxes: list[dict], bump: float = G.BUMP, margin: float = 0.04) -> np.ndarray:
+    """The mesh's floor as one flat plane: every vertex lower than `bump` that is not under the
+    furniture's boxes goes to y = 0 (the physics floor is flat, so the floor you see is too)."""
+    out = v.copy()
+    low = out[:, 1] < bump
+    for b in boxes:
+        if not b["name"].startswith("Solid"):
+            continue
+        (cx, _, cz), (hx, _, hz) = b["centre"], b["half"]
+        low &= ~((np.abs(out[:, 0] - cx) <= hx + margin) & (np.abs(out[:, 2] - cz) <= hz + margin))
+    out[low, 1] = 0.0
+    return out
+
+
+def floor_patch(layout: dict, colour: np.ndarray, below: float = 0.004):
+    """A flat rectangle over the whole floor, just under the scan's own: it shows wherever the scan
+    left a hole. Returns vertices, two up-facing triangles and their colours."""
+    (x0, z0), (x1, z1) = layout["floor"]["min"], layout["floor"]["max"]
+    v = np.array([[x0, -below, z0], [x1, -below, z0], [x1, -below, z1], [x0, -below, z1]], float)
+    f = np.array([[0, 2, 1], [0, 3, 2]])
+    return v, f, np.tile(np.asarray(colour, float), (4, 1))

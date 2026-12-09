@@ -177,6 +177,12 @@ def run(folder: Path, most: int, device: str, reuse: bool = False, model=None) -
 
         status("mesh", "building the room you will see")
         v, f, c = fuse_mesh(rec, M, layout)
+        # the floor you see: flat, and whole where the scan left holes, in the floor's own colour
+        v = R.flatten_floor(v, layout["boxes"])
+        on_floor = v[:, 1] == 0
+        colour = np.median(c[on_floor], axis=0) if on_floor.any() else np.array([0.6, 0.6, 0.6])
+        pv, pf, pc = R.floor_patch(layout, colour)
+        v, f, c = np.r_[v, pv], np.r_[f, pf + len(v)], np.r_[c, pc]
         status("save", "saving")
         save_glb(folder / "scan.glb", v, f, c)
         layout["seconds"] = round(time.time() - started)
