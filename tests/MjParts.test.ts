@@ -124,8 +124,28 @@ describe('Kitchen doors and drawers (MuJoCo)', () => {
     run(w, 2);
     expect(deg(fridge.q)).toBeGreaterThan(60);
     expect(freezer.q).toBeGreaterThan(0.2);
-    expect(deg(oven.q)).toBeGreaterThan(60); // the oven door drops open under its own weight once past the catch
+    expect(deg(oven.q)).toBeGreaterThan(60); // the oven door is hinged at its side and swings open like a cupboard door
     expect(oven.q).toBeLessThanOrEqual(oven.range[1] + 0.02);
+  });
+
+  it('a steady pull of 25 N at its handle opens every door and drawer; 2 N opens none of them', async () => {
+    // 25 N is about half of what the claw holds on a bar (kitchen design, rule 4)
+    let seen = 0;
+    // the two runs of cupboards meet in a corner, where both cannot stand open at once: one run at a time
+    for (const run_ of [(n: string) => !n.startsWith('PART_Left'), (n: string) => n.startsWith('PART_Left')]) {
+      const { w, parts: all } = await setup();
+      const parts = all.filter((p) => run_(p.name));
+      seen += parts.length;
+      run(w, 1.5, () => parts.forEach((p) => pullHandle(w, p, 2)));
+      for (const p of parts) expect(p.q, `${p.name} came open at 2 N`).toBeLessThan(p.joint === 'hinge' ? 0.05 : 0.01);
+      run(w, 2.5, () => parts.forEach((p) => pullHandle(w, p, 25)));
+      const report = parts.map((p) => `${p.name} ${p.joint === 'hinge' ? deg(p.q).toFixed(0) + ' deg' : p.q.toFixed(2) + ' m'}`).join('; ');
+      for (const p of parts) {
+        if (p.joint === 'hinge') expect(deg(p.q), `${p.name}: ${report}`).toBeGreaterThan(60);
+        else expect(p.q, `${p.name}: ${report}`).toBeGreaterThan(p.range[1] * 0.8);
+      }
+    }
+    expect(seen).toBe(27);
   });
 
   it('things on the shelves stay put for 5 s, also while their cupboard is opened', async () => {
@@ -148,11 +168,12 @@ describe('Kitchen doors and drawers (MuJoCo)', () => {
     const { w, props } = await setup();
     run(w, 0.5);
     expect(w.data.ncon).toBe(0); // nothing touching anything is being solved
-    const plate = props.find((p) => p.label === 'Dinner plate')!;
+    // the top plate of a stack, lifted 5 cm by hand (there is a shelf 8 cm over it): must fall back
+    const plate = props.filter((p) => p.label === 'Dinner plate').reduce((a, b) => (b.body.translation().y > a.body.translation().y ? b : a));
     const t = plate.body.translation();
-    plate.body.setTranslation({ x: t.x, y: t.y + 0.3, z: t.z }, true); // lifted out by hand: must fall back
+    plate.body.setTranslation({ x: t.x, y: t.y + 0.05, z: t.z }, true);
     run(w, 1.0);
-    expect(plate.body.translation().y).toBeLessThan(t.y + 0.1);
+    expect(plate.body.translation().y).toBeLessThan(t.y + 0.02);
     const mug = props.find((p) => p.label === 'Coffee mug')!;
     mug.body.setLinvel({ x: 0, y: 0, z: 0.5 }, true); // knocked: must move
     run(w, 0.2);

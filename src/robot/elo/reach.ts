@@ -12,7 +12,12 @@ import { ELO, joint, link, BASE_LINK, type Side } from './model';
  * centre of the base. The arm's collisions with the robot's own body are not looked at here; the
  * tests that drive the robot in the kitchen do that.
  */
-export type Claw = 'forward' | 'down';
+/**
+ * Which way the claw points. 'forward': level, its pads closing sideways (it grips an upright bar or
+ * the side of a mug). 'flat': level, turned a quarter turn so the pads close up and down (a level
+ * bar, such as a drawer handle). 'down': straight down (it picks something up from above).
+ */
+export type Claw = 'forward' | 'flat' | 'down';
 
 const HIP = joint('hip');
 const X = new THREE.Vector3(1, 0, 0);
@@ -20,7 +25,10 @@ const X = new THREE.Vector3(1, 0, 0);
 const CLAW: Record<Claw, THREE.Quaternion> = {
   down: new THREE.Quaternion(),
   forward: new THREE.Quaternion().setFromAxisAngle(X, Math.PI / 2),
+  flat: new THREE.Quaternion().setFromAxisAngle(X, Math.PI / 2).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2)),
 };
+/** The wrist's turn for a claw pointing this way, in the robot's frame (upright torso). */
+export const clawQuat = (claw: Claw) => CLAW[claw].clone();
 /** from the wrist to the point between the fingertips, in the wrist's own frame */
 const tcpInWrist = (side: Side) => {
   const arm = ELO.arms[side];

@@ -111,7 +111,8 @@ describe('MuJoCo kitchen (real kitchen.glb)', () => {
     expect(authored).toBeGreaterThan(500);
     const shapes = (l: { shapes: unknown[] }[]) => l.reduce((a, p) => a + p.shapes.length, 0);
     expect(meta.statics.length + shapes(meta.props) + shapes(meta.parts)).toBe(authored); // every COL_* shape authored in Blender
-    expect(props.find((p) => p.label === 'Mug')!.body.mass()).toBeCloseTo(0.3, 3);
+    expect(props.find((p) => p.label === 'Mug')!.body.mass()).toBeCloseTo(0.33, 3); // kitchen/objects.json
+    expect(props.find((p) => p.label === 'Chair')!.body.mass()).toBeCloseTo(6, 3);
     void w;
   });
 

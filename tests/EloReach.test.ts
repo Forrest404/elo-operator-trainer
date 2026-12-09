@@ -42,6 +42,11 @@ describe('how far the claw reaches', () => {
     expect(reachPastBase(1.75, 'forward', true)).toBeLessThan(0);
   });
 
+  it('claw pointing forward and turned flat, to grip a level bar: as far as upright, at drawer height', () => {
+    for (const h of [0.62, 0.75, 0.9]) expect(reachPastBase(h, 'flat'), `at ${h} m`).toBeGreaterThan(reachPastBase(h, 'forward') - 0.06);
+    expect(reachPastBase(0.75, 'flat')).toBeGreaterThan(0.3);
+  });
+
   it('answers for one point, one lift height and one lean', () => {
     const p = new THREE.Vector3(0.19, 1.0, -0.6);
     expect(reaches('R', p, 'forward', 0.25, 0)).toBe(true);
@@ -53,4 +58,5 @@ describe('how far the claw reaches', () => {
     // the left arm mirrors the right
     expect(reaches('L', new THREE.Vector3(-0.19, 1.0, -0.6), 'forward', 0.25, 0)).toBe(true);
   });
+
 });

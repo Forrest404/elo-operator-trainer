@@ -8,7 +8,8 @@ Room: 6 m (X) x 5 m (Y), 2.6 m ceiling, origin at floor centre. The robot spawns
 facing +Y (towards the back counter). Real-world sizes throughout (metres, kilograms).
 
 Physics metadata (exported as glTF extras):
-  * Dynamic props: root object has body='dynamic', mass, friction, restitution, kind, label.
+  * Dynamic props: root object has body='dynamic', mass, friction, kind, label. Mass and friction
+    come from kitchen/objects.json, by label.
     Their collision shapes are child empties named COL_*.
   * Moving parts (doors, drawers): root empty named PART_* with joint='hinge'|'slide', axis (in the
     root's own frame, glTF axes), range [closed=0, open], mass, damping, frictionloss, catch (holding
@@ -18,7 +19,7 @@ Physics metadata (exported as glTF extras):
     Extents are in glTF (Y-up) terms: hy is the vertical half-extent.
   * ZONE_* empties: task zones (box: hx, hy, hz). SPAWN_Robot: robot start.
 """
-import bpy, bmesh, math, os, sys
+import bpy, bmesh, json, math, os, sys
 import numpy as np
 from mathutils import Vector
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -32,6 +33,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_GLB = os.path.join(ROOT, 'public', 'assets', 'kitchen.glb')
 OUT_BLEND = os.path.join(ROOT, 'blender', 'kitchen.blend')
 D = math.radians
+with open(os.path.join(ROOT, 'kitchen', 'objects.json')) as _f:
+    OBJ = json.load(_f)  # every weight and friction, by label
+
+# ---- sized for the robot (docs/specs/2026-12-09-robot-fit-kitchen-design.md; checked by tests/KitchenFit.test.ts) ----
+KICK_H = 0.17       # toe kick height: the robot's base (0.147 m tall) slides under the fronts
+KICK_IN = 0.17      # how far the toe kick is set back from the fronts: as far as the base goes before its column meets them
+HANDLE_OUT = 0.038  # handle bar centre, out from the front: the fingertips pass 15 mm behind the bar's centre
+LOOSE_DECOR = {'Kettle', 'Toaster', 'Cutting board', 'Fruit bowl', 'Fruit', 'Utensil jug', 'Cleaner', 'Wine bottles', 'Basket', 'Pot plant'}
 
 reset_scene()
 K = collection('Kitchen')      # fixed: baked lighting
@@ -234,18 +243,18 @@ def pull_bar(name, center, length, part, axis='X'):
     parent(bar, part)
     for j, s in enumerate((-1, 1)):
         off = (s * (length / 2 - 0.02), 0, 0) if axis == 'X' else (0, 0, s * (length / 2 - 0.02))
-        st = cyl(f'{name}_Post{j}', 0.004, 0.03, (cx + off[0], cy + 0.015, cz + off[2]), M['steel'], PA, axis='Y', verts=10)
+        st = cyl(f'{name}_Post{j}', 0.004, HANDLE_OUT, (cx + off[0], cy + HANDLE_OUT / 2, cz + off[2]), M['steel'], PA, axis='Y', verts=10)
         parent(st, part)
     dims = (length, 0.014, 0.014) if axis == 'X' else (0.014, 0.014, length)
     col_box(f'{name}_Bar', center, dims, part, friction=0.6)
 
 
 def hinged_door(fr, name, x0, x1, z0, z1, yback, mat, hinge='L', thick=0.019, pull_z=None, max_open=D(110), catch=1.0, label='Cupboard door',
-                damping=0.5, friction=0.3):
+                damping=0.5, friction=0.3, mass=None):
     """A door whose back face is at yback, hinged on its left or right edge, opening outwards (-y).
     Hinge friction (N·m) is what makes a real cupboard door stay where you leave it."""
     w, h = x1 - x0, z1 - z0
-    mass = w * h * thick * 720
+    mass = mass if mass is not None else w * h * thick * OBJ['parts']['Cupboard door']['density']
     xh = x0 + 0.001 if hinge == 'L' else x1 - 0.001
     # pivot on the front face: the door swings clear of the carcass and of the next door
     part = part_root(name, (xh, yback - thick, z0), 'hinge', (0, 0, -1) if hinge == 'L' else (0, 0, 1), max_open, mass,
@@ -255,20 +264,21 @@ def hinged_door(fr, name, x0, x1, z0, z1, yback, mat, hinge='L', thick=0.019, pu
     col_box(f'{name}_Panel', c, (w - 0.004, thick, h - 0.002), part)
     px = x1 - 0.06 if hinge == 'L' else x0 + 0.06
     pz = pull_z if pull_z is not None else z1 - 0.05
-    pull_bar(name, (px, yback - thick - 0.03, pz), min(0.16, h * 0.4), part, axis='Z')
+    pull_bar(name, (px, yback - thick - HANDLE_OUT, pz), min(0.16, h * 0.4), part, axis='Z')
     return fr.add(part)
 
 
-def drawer(fr, name, x0, x1, z0, z1, yback, front_mat, inner_x0, inner_x1, box_depth=0.46, box_h=0.12, travel=0.4, label='Drawer'):
-    """A drawer: front panel + open box behind it, sliding out along -y."""
+def drawer(fr, name, x0, x1, z0, z1, yback, front_mat, inner_x0, inner_x1, box_depth=0.46, box_h=0.12, travel=0.4, label='Drawer', pull_z=None):
+    """A drawer: front panel + open box behind it, sliding out along -y. Its weight is the table's for
+    its label; what is put in it afterwards is added to that."""
     thick, t = 0.019, 0.012
     w, h = x1 - x0, z1 - z0
     bz = z0 + 0.018
-    part = part_root(name, ((x0 + x1) / 2, yback, z0), 'slide', (0, -1, 0), travel, 2.6, 4.0, 1.2, 4.0, 0.02, label)
+    part = part_root(name, ((x0 + x1) / 2, yback, z0), 'slide', (0, -1, 0), travel, OBJ['parts'][label]['mass'], 4.0, 1.2, 4.0, 0.02, label)
     c = ((x0 + x1) / 2, yback - thick / 2, (z0 + z1) / 2)
     parent(box(f'{name}_Front', (w - 0.003, thick, h), c, front_mat, PA, bevel=0.0015), part)
     col_box(f'{name}_Front', c, (w - 0.004, thick, h - 0.002), part)
-    pull_bar(name, ((x0 + x1) / 2, yback - thick - 0.03, z0 + h * 0.55), 0.16, part)
+    pull_bar(name, ((x0 + x1) / 2, yback - thick - HANDLE_OUT, pull_z if pull_z is not None else z0 + h * 0.55), 0.16, part)
     ix, iw = (inner_x0 + inner_x1) / 2, inner_x1 - inner_x0
     yb0, yb1 = yback + 0.004, yback + 0.004 + box_depth
     # (name, collider size, centre, drawn size): drawn with butt joints (ends between the sides, bottom
@@ -304,47 +314,67 @@ def carcass(fr, name, x0, x1, z0, z1, y0, y1, shelves=(), mat=None, t=0.018, bac
 
 
 # ---------------- items ----------------
-def dyn(o, mass, friction, restitution, kind, label):
-    o['body'], o['mass'], o['friction'], o['restitution'], o['kind'], o['label'] = 'dynamic', mass, friction, restitution, kind, label
+def dyn(o, kind, label):
+    """Make o a loose object: its weight and friction are the table's for this label."""
+    row = OBJ['props'][label]
+    o['body'], o['mass'], o['friction'], o['kind'], o['label'] = 'dynamic', row['mass'], row['friction'], kind, label
     return o
 
 
-def mug(x, y, z, kind='dish', label='Mug', mat='mug', name='PROP_Mug'):
-    o = hollow(name, 0.041, 0.041, 0.095, 0.004, (x, y, z), M[mat], P)
-    h = torus(f'{name}_Handle', 0.026, 0.0055, (x + 0.05, y, z + 0.05), M[mat], P, rot=(D(90), 0, 0))
+def mug(x, y, z, kind='dish', label='Mug', mat='mug', name='PROP_Mug', turn=0.0):
+    """66 mm across: the claw opens 79 mm, and a mug is gripped round its body. Its handle points
+    along +x, turned by `turn` about the mug's axis."""
+    o = hollow(name, 0.033, 0.033, 0.1, 0.004, (x, y, z), M[mat], P)
+    h = torus(f'{name}_Handle', 0.026, 0.0055, (x + 0.042, y, z + 0.052), M[mat], P, rot=(D(90), 0, 0))
     parent(h, o)
-    dyn(o, 0.30, 0.55, 0.15, kind, label)
-    col_ring(name[5:], (x, y, 0), 0.039, 0.09, 0.006, 12, o, z0=z + 0.005)
-    col_cyl(name[5:] + '_Bottom', (x, y, z + 0.004), 0.041, 0.008, o)
-    col_box(name[5:] + '_Handle', (x + 0.065, y, z + 0.05), (0.014, 0.012, 0.06), o)
+    dyn(o, kind, label)
+    col_ring(name[5:], (x, y, 0), 0.03, 0.095, 0.006, 12, o, z0=z + 0.005)
+    col_cyl(name[5:] + '_Bottom', (x, y, z + 0.004), 0.033, 0.008, o)
+    col_box(name[5:] + '_Handle', (x + 0.057, y, z + 0.052), (0.014, 0.012, 0.06), o)
+    if turn:
+        o.rotation_euler = (0, 0, turn)
+        bpy.context.view_layer.update()
     return o
 
 
 def glass_(x, y, z, kind='dish', label='Glass', name='PROP_Glass'):
-    o = hollow(name, 0.032, 0.037, 0.12, 0.003, (x, y, z), M['glass'], P)
-    dyn(o, 0.25, 0.5, 0.1, kind, label)
-    col_ring(name[5:], (x, y, 0), 0.034, 0.112, 0.005, 12, o, z0=z + 0.008)
-    col_cyl(name[5:] + '_Bottom', (x, y, z + 0.004), 0.032, 0.008, o)
+    o = hollow(name, 0.029, 0.032, 0.12, 0.003, (x, y, z), M['glass'], P)
+    dyn(o, kind, label)
+    col_ring(name[5:], (x, y, 0), 0.029, 0.112, 0.005, 12, o, z0=z + 0.008)
+    col_cyl(name[5:] + '_Bottom', (x, y, z + 0.004), 0.029, 0.008, o)
     return o
 
 
 def plate(x, y, z, kind='dish', label='Plate', name='PROP_Plate', r=0.135, mat='ceramic'):
-    # a real plate: flat well, raised rim (lathe profile), 2 cm tall
+    """A deep plate with an upright rim 25 mm tall. The claw cannot get a finger under a flat plate
+    lying on a table; it pinches this rim from above."""
+    prof = [(0.0, 0.0), (r - 0.006, 0.0), (r, 0.006), (r, 0.033), (r - 0.005, 0.033), (r - 0.005, 0.01), (r - 0.012, 0.008), (0.0, 0.008)]
+    o = lathe(name, prof, (x, y, z), M[mat], P)
+    dyn(o, kind, label)
+    col_cyl(name[5:] + '_Bottom', (x, y, z + 0.004), r - 0.006, 0.008, o)
+    col_ring(name[5:], (x, y, 0), r - 0.003, 0.025, 0.006, 20, o, z0=z + 0.008)
+    return o
+
+
+def flat_plate(x, y, z, label, name, r=0.135, mat='ceramic'):
+    """A flat plate with a sloping rim, 2 cm tall: these stand in a stack in the cupboard."""
     prof = [(0.0, 0.0), (r * 0.62, 0.0), (r * 0.66, 0.004), (r * 0.7, 0.006), (r * 0.98, 0.018), (r, 0.02),
             (r * 0.97, 0.021), (r * 0.69, 0.009), (r * 0.62, 0.008), (0.0, 0.008)]
     o = lathe(name, prof, (x, y, z), M[mat], P)
-    dyn(o, 0.45 * (r / 0.135) ** 2, 0.55, 0.12, kind, label)
+    dyn(o, 'item', label)
     col_cyl(name[5:], (x, y, z + 0.01), r, 0.02, o)
     return o
 
 
-def bowl(x, y, z, kind='dish', label='Bowl', name='PROP_Bowl', mat='ceramic'):
+def bowl(x, y, z, kind='dish', label='Bowl', name='PROP_Bowl', mat='ceramic', r=0.08):
+    """A bowl r across at its rim (0.08: a cereal bowl; 0.12: a mixing bowl). Its wall is thin enough to pinch."""
+    k = r / 0.08
     prof = [(0.0, 0.0), (0.042, 0.0), (0.046, 0.005), (0.062, 0.025), (0.076, 0.05), (0.08, 0.06), (0.075, 0.061),
             (0.07, 0.05), (0.058, 0.028), (0.042, 0.009), (0.0, 0.007)]
-    o = lathe(name, prof, (x, y, z), M[mat], P)
-    dyn(o, 0.35, 0.55, 0.12, kind, label)
-    col_cyl(name[5:] + '_Bottom', (x, y, z + 0.005), 0.046, 0.01, o)
-    col_ring(name[5:], (x, y, 0), 0.066, 0.05, 0.008, 12, o, z0=z + 0.01)
+    o = lathe(name, [(a * k, b * k) for a, b in prof], (x, y, z), M[mat], P)
+    dyn(o, kind, label)
+    col_cyl(name[5:] + '_Bottom', (x, y, z + 0.005 * k), 0.046 * k, 0.01 * k, o)
+    col_ring(name[5:], (x, y, 0), 0.066 * k, 0.05 * k, 0.008, 12 if k == 1 else 16, o, z0=z + 0.01 * k)
     return o
 
 
@@ -387,12 +417,12 @@ def jar(x, y, z, fill, label, name, h=0.18, r=0.05):
     lid = cyl(f'{name}_Lid', r + 0.002, 0.025, (x, y, z + h + 0.0125), M['jar_lid'], P, verts=40, bevel=0.003)
     inside = cyl(f'{name}_Fill', r - 0.006, h * 0.7, (x, y, z + 0.005 + h * 0.35), M[fill], P, verts=32)
     parent(lid, o); parent(inside, o)
-    dyn(o, 0.9, 0.5, 0.1, 'item', label)
+    dyn(o, 'item', label)
     col_cyl(name[5:], (x, y, z + (h + 0.025) / 2), r + 0.002, h + 0.025, o)
     return o
 
 
-def carton(x, y, z, size, mats, label, name, mass, gable=True):
+def carton(x, y, z, size, mats, label, name, gable=True):
     """A drinks carton with a folded top (gable), or a plain pack (egg box, butter)."""
     w, d, h = size
     if gable:
@@ -403,7 +433,7 @@ def carton(x, y, z, size, mats, label, name, mass, gable=True):
         parent(band, o); parent(roof, o)
     else:
         o = box(name, (w, d, h), (x, y, z + h / 2), M[mats[0]], P, bevel=0.004)
-    dyn(o, mass, 0.6, 0.05, 'item', label)
+    dyn(o, 'item', label)
     col_box(name[5:], (x, y, z + h / 2), (w, d, h), o)
     return o
 
@@ -412,7 +442,7 @@ def can(x, y, z):
     o = cyl('PROP_Can', 0.033, 0.122, (x, y, z + 0.061), M['can'], P, verts=40, bevel=0.004)
     t = cyl('PROP_Can_Top', 0.029, 0.003, (x, y, z + 0.1215), M['can_top'], P, verts=32)
     parent(t, o)
-    dyn(o, 0.015, 0.45, 0.2, 'trash', 'Soda can')
+    dyn(o, 'trash', 'Soda can')
     col_cyl('Can', (x, y, z + 0.061), 0.033, 0.122, o)
     return o
 
@@ -422,42 +452,43 @@ def bottle(x, y, z):
     nk = cyl('PROP_Bottle_Neck', 0.033, 0.04, (x, y, z + 0.18), M['pet'], P, verts=32, r2=0.014)
     cp = cyl('PROP_Bottle_Cap', 0.015, 0.018, (x, y, z + 0.209), M['cap'], P, verts=24)
     parent(nk, o); parent(cp, o)
-    dyn(o, 0.03, 0.4, 0.3, 'trash', 'Plastic bottle')
+    dyn(o, 'trash', 'Plastic bottle')
     col_cyl('Bottle', (x, y, z + 0.08), 0.033, 0.16, o)
     col_cyl('Bottle_Neck', (x, y, z + 0.19), 0.016, 0.04, o)
     return o
 
 
-def paper_ball(x, y, z, r=0.035):
+def paper_ball(x, y, z, r=0.034):
     bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=r, location=(x, y, z + r))
     o = bpy.context.active_object
     rng = np.random.default_rng(11)
     for v in o.data.vertices:  # crumple
         v.co *= 1.0 + rng.uniform(-0.22, 0.12)
     o = common._finish(o, 'PROP_PaperBall', M['paper'], P, smooth=False)
-    dyn(o, 0.01, 0.7, 0.05, 'trash', 'Paper ball')
+    dyn(o, 'trash', 'Paper ball')
     col_ball('PaperBall', (x, y, z + r), r * 0.95, o)
     return o
 
 
 def takeaway(x, y, z):
-    o = box('PROP_Takeaway', (0.16, 0.11, 0.06), (x, y, z + 0.03), M['kraft'], P, bevel=0.003)
+    # 64 mm wide, so the claw fits across it from above; its long side points away from the edge the robot stands at
+    o = box('PROP_Takeaway', (0.064, 0.14, 0.05), (x, y, z + 0.025), M['kraft'], P, bevel=0.003)
     uv_cube(o, 0.25)
-    dyn(o, 0.05, 0.6, 0.05, 'trash', 'Takeaway box')
-    col_box('Takeaway', (x, y, z + 0.03), (0.16, 0.11, 0.06), o)
+    dyn(o, 'trash', 'Takeaway box')
+    col_box('Takeaway', (x, y, z + 0.025), (0.064, 0.14, 0.05), o)
     return o
 
 
 def banana(x, y, z):
-    o = sphere('PROP_BananaPeel', 0.05, (x, y, z + 0.012), M['banana'], P, scale=(1.7, 0.45, 0.25))
-    for j, a in enumerate((-30, 30)):
-        f = sphere(f'PROP_BananaFlap_{j}', 0.04, (x + 0.06, y + 0.025 * (1 if a > 0 else -1), z + 0.008), M['banana'], P, scale=(1.4, 0.35, 0.18))
+    o = sphere('PROP_BananaPeel', 0.05, (x, y, z + 0.012), M['banana'], P, scale=(1.7, 0.42, 0.25))
+    for j, a in enumerate((-22, 22)):
+        f = sphere(f'PROP_BananaFlap_{j}', 0.04, (x + 0.06, y + 0.014 * (1 if a > 0 else -1), z + 0.008), M['banana'], P, scale=(1.4, 0.3, 0.18))
         f.rotation_euler = (0, 0, D(a))
         parent(f, o)
     tip = sphere('PROP_BananaTip', 0.012, (x - 0.085, y, z + 0.012), M['banana_dark'], P)
     parent(tip, o)
-    dyn(o, 0.03, 0.8, 0.02, 'trash', 'Banana peel')
-    col_box('Banana', (x + 0.01, y, z + 0.012), (0.19, 0.07, 0.024), o)
+    dyn(o, 'trash', 'Banana peel')
+    col_box('Banana', (x + 0.01, y, z + 0.012), (0.19, 0.06, 0.024), o)
     return o
 
 
@@ -523,6 +554,25 @@ def ph_static(asset, name, loc, rot_z=0.0, height=None, collide='box', max_tris=
     return o, size
 
 
+def ph_decor(asset, name, label, loc, rot_z=0.0, height=None, collide='box', max_tris=None):
+    """A scanned object standing about the kitchen: loose, with the table's weight for its label, if
+    the label is in LOOSE_DECOR; fixed in place otherwise."""
+    if label not in LOOSE_DECOR:
+        return ph_static(asset, name, loc, rot_z=rot_z, height=height, collide=collide, max_tris=max_tris)
+    o, size = ph_model(asset, f'PROP_{name}', loc, col=P, rot_z=rot_z, height=height, max_tris=max_tris)
+    dyn(o, 'item', label)
+    c = (loc[0], loc[1], loc[2] + size[2] / 2)
+    if collide == 'box':
+        col_box(name, c, tuple(size), o)
+    elif collide == 'cyl':
+        col_cyl(name, c, max(size[0], size[1]) / 2, size[2], o)
+    elif collide == 'ring':  # an open bowl: a floor and a wall, so what is in it stays in it
+        r = max(size[0], size[1]) / 2
+        col_cyl(name + '_Bottom', (loc[0], loc[1], loc[2] + 0.008), r * 0.6, 0.016, o)
+        col_ring(name, (loc[0], loc[1], 0), r - 0.01, size[2] - 0.016, 0.014, 14, o, z0=loc[2] + 0.016)
+    return o, size
+
+
 # ================= ROOM =================
 W, Dp, H = 6.0, 5.0, 2.6
 X0, X1, Y0, Y1 = -W / 2, W / 2, -Dp / 2, Dp / 2
@@ -577,11 +627,14 @@ LIGHT_SPOTS = [(-1.5, -1.0), (1.5, -1.0), (-1.5, 1.4), (1.5, 1.4), (0.3, -0.3), 
 
 # ================= BASE CABINET RUNS =================
 TZ, TT = 0.88, 0.04      # worktop centre height and thickness (top surface 0.90)
-CZ0, CZ1 = 0.1, 0.86     # carcass bottom (on the toe kick) / top (under the worktop)
+CZ0, CZ1 = KICK_H, 0.86  # carcass bottom (on the toe kick) / top (under the worktop)
 DEPTH = 0.6
 YB = -DEPTH              # back face of the doors / drawer fronts
 YC = -DEPTH + 0.002      # front edge of the carcass
-DRAWER_Z, DOOR_Z = (0.632, 0.852), (0.103, 0.607)
+DRAWER_Z, DOOR_Z = (0.632, 0.852), (CZ0 + 0.003, 0.607)
+SHELF_Z = 0.42            # the shelf in each base unit: the lowest the claw reaches into a cupboard
+KICK_D = DEPTH + 0.019 - KICK_IN - 0.04   # the toe kick, from 4 cm off the wall to KICK_IN behind the fronts
+KICK_Y = -0.04 - KICK_D / 2
 CONTENT_SPOTS = []       # (world centre, inner width, inner depth, floor z) of each base shelf, for contents
 DRAWER_SPOTS = []
 
@@ -591,29 +644,27 @@ def base_unit(fr, prefix, i, x0, x1, kind, hinge='L'):
     an oven, or a blind corner (hidden behind the other run, no fronts). kind: 'std' | 'sink' | 'oven' | 'blind'."""
     t = 0.018
     nm = f'{prefix}{i}'
-    fr.add(box(f'{nm}_Kick', (x1 - x0, DEPTH - 0.08, CZ0), ((x0 + x1) / 2, -DEPTH / 2 + 0.03, CZ0 / 2), M['kick'], K))
-    fr.add(col_box(f'{nm}_Kick', ((x0 + x1) / 2, -DEPTH / 2 + 0.03, CZ0 / 2), (x1 - x0, DEPTH - 0.08, CZ0)))
+    fr.add(box(f'{nm}_Kick', (x1 - x0, KICK_D, CZ0), ((x0 + x1) / 2, KICK_Y, CZ0 / 2), M['kick'], K))
+    fr.add(col_box(f'{nm}_Kick', ((x0 + x1) / 2, KICK_Y, CZ0 / 2), (x1 - x0, KICK_D, CZ0)))
     if kind == 'blind':
         carcass(fr, nm, x0, x1, CZ0, CZ1, YC, 0.0, top=False)
         return
     if kind == 'oven':
         carcass(fr, f'{nm}_Oven', x0, x1, CZ0, CZ1, YC, 0.0, shelves=(), mat=M['black_steel'], back=True, top=True)
-        cav = (x0 + 0.06, x1 - 0.06, 0.16, 0.68)
+        cav = (x0 + 0.06, x1 - 0.06, 0.22, 0.68)
         carcass(fr, f'{nm}_Cavity', cav[0], cav[1], cav[2], cav[3], YC, -0.06, mat=M['black_glass'])
-        fr.add(box(f'{nm}_Rack', (cav[1] - cav[0] - 0.04, 0.44, 0.008), ((x0 + x1) / 2, -0.33, 0.36), M['chrome'], K),
-               col_box(f'{nm}_Rack', ((x0 + x1) / 2, -0.33, 0.36), (cav[1] - cav[0] - 0.04, 0.44, 0.008)))
+        fr.add(box(f'{nm}_Rack', (cav[1] - cav[0] - 0.04, 0.44, 0.008), ((x0 + x1) / 2, -0.33, 0.42), M['chrome'], K),
+               col_box(f'{nm}_Rack', ((x0 + x1) / 2, -0.33, 0.42), (cav[1] - cav[0] - 0.04, 0.44, 0.008)))
         fr.add(box(f'{nm}_Panel', (x1 - x0 - 0.003, 0.02, 0.12), ((x0 + x1) / 2, YB - 0.01, 0.79), M['black_steel'], K, bevel=0.002))
         for k in range(2):
             fr.add(cyl(f'{nm}_Knob{k}', 0.018, 0.022, ((x0 + x1) / 2 + (k - 0.5) * 0.3, YB - 0.03, 0.79), M['steel'], K, axis='Y', verts=24))
-        part = part_root(f'{nm}_OvenDoor', ((x0 + x1) / 2, YB, 0.12), 'hinge', (1, 0, 0), D(88), 6.5, 1.2, 0.2, 3.0, D(6), 'Oven door')
-        c = ((x0 + x1) / 2, YB - 0.012, 0.42)
-        parent(box(f'{nm}_OvenDoor_Face', (x1 - x0 - 0.006, 0.024, 0.6), c, M['steel'], PA, bevel=0.002), part)
-        parent(box(f'{nm}_OvenDoor_Glass', (x1 - x0 - 0.12, 0.004, 0.34), ((x0 + x1) / 2, YB - 0.025, 0.42), M['black_glass'], PA), part)
-        col_box(f'{nm}_OvenDoor', c, (x1 - x0 - 0.008, 0.024, 0.598), part)
-        pull_bar(f'{nm}_OvenDoor', ((x0 + x1) / 2, YB - 0.06, 0.67), x1 - x0 - 0.15, part)
-        fr.add(part)
+        # hinged at the side, with an upright handle: a door that drops down ends below where the claw can go
+        oz0, oz1 = CZ0 + 0.02, 0.72
+        part = hinged_door(fr, f'{nm}_OvenDoor', x0 + 0.003, x1 - 0.003, oz0, oz1, YB, M['steel'], hinge='L', thick=0.024, pull_z=0.58,
+                           max_open=D(95), catch=2.0, label='Oven door', damping=1.0, friction=0.3, mass=OBJ['parts']['Oven door']['mass'])
+        parent(box(f'{nm}_OvenDoor_Glass', (x1 - x0 - 0.2, 0.004, 0.3), ((x0 + x1) / 2 - 0.03, YB - 0.025, (oz0 + oz1) / 2), M['black_glass'], PA), part)
         return
-    shelves = () if kind == 'sink' else (0.35,)
+    shelves = () if kind == 'sink' else (SHELF_Z,)
     carcass(fr, nm, x0, x1, CZ0, CZ1, YC, 0.0, shelves=shelves, top=False)
     # rails: under the worktop (front) and between the drawer and the door
     for rn, rz in (('RailTop', CZ1 - 0.04), ('RailMid', 0.61)):
@@ -631,7 +682,7 @@ def base_unit(fr, prefix, i, x0, x1, kind, hinge='L'):
                                      x0 + t + 0.006, x1 - t - 0.006)
     DRAWER_SPOTS.append((fr, f'{nm}_Drawer', bx, by, bz, bw, bd))
     CONTENT_SPOTS.append((fr.w((x0 + x1) / 2, -0.3, 0), x1 - x0 - 0.06, 0.5, CZ0 + t, fr.rot, 'low'))
-    CONTENT_SPOTS.append((fr.w((x0 + x1) / 2, -0.3, 0), x1 - x0 - 0.06, 0.5, 0.35 + t, fr.rot, 'shelf'))
+    CONTENT_SPOTS.append((fr.w((x0 + x1) / 2, -0.3, 0), x1 - x0 - 0.06, 0.5, SHELF_Z + t, fr.rot, 'shelf'))
 
 
 def worktop(fr, prefix, length, sink=None, cooktop=None):
@@ -697,7 +748,7 @@ def base_run(prefix, origin, rot, length, sink=None, cooktop=None, blind=0.0, to
         c = (length - end_filler / 2, YB - 0.0095, (CZ0 + CZ1) / 2)
         dims = (end_filler - 0.003, 0.019, CZ1 - CZ0 - 0.004)
         fr.add(box(f'{prefix}_EndFiller', dims, c, M['front'], K, bevel=0.001), col_box(f'{prefix}_EndFiller', c, dims))
-        fr.add(box(f'{prefix}_EndKick', (end_filler, DEPTH - 0.08, CZ0), (length - end_filler / 2, -DEPTH / 2 + 0.03, CZ0 / 2), M['kick'], K))
+        fr.add(box(f'{prefix}_EndKick', (end_filler, KICK_D, CZ0), (length - end_filler / 2, KICK_Y, CZ0 / 2), M['kick'], K))
     worktop(fr, prefix, length + top_extra, sink, cooktop)
     return fr
 
@@ -715,7 +766,7 @@ back = base_run('Back', BACK_O, 0.0, BACK_LEN, sink=SINK, cooktop=COOK, blind=0.
 _c = (BACK_LEN + FRIDGE_GAP / 2, YB - 0.0095, (CZ0 + CZ1) / 2)
 _d = (FRIDGE_GAP - 0.003, 0.019, CZ1 - CZ0 - 0.004)
 back.add(box('Back_FridgeFiller', _d, _c, M['front'], K, bevel=0.001), col_box('Back_FridgeFiller', _c, _d))
-back.add(box('Back_FridgeKick', (FRIDGE_GAP, DEPTH - 0.08, CZ0), (BACK_LEN + FRIDGE_GAP / 2, -DEPTH / 2 + 0.03, CZ0 / 2), M['kick'], K))
+back.add(box('Back_FridgeKick', (FRIDGE_GAP, KICK_D, CZ0), (BACK_LEN + FRIDGE_GAP / 2, KICK_Y, CZ0 / 2), M['kick'], K))
 # along +Y from y=-0.3 to the back run's front (1.9); local x -> world +Y, front (local -Y) -> world +X.
 # Its last 10 cm is a fixed filler, so its drawers slide out clear of the back run's handles.
 LEFT_LEN = 2.2
@@ -729,17 +780,27 @@ solid('Backsplash_L', (0.01, 2.2, 0.55), (X0 + 0.005, 0.8, 0.9 + 0.275), M['tile
 # ================= WALL CABINETS (in the back run's frame: x from the left wall, y from the back wall) =================
 WC_Z0, WC_Z1, WC_D = 1.45, 2.15, 0.34
 WALL_CAB = [(-3.0, -1.45), (-0.35, 0.55), (1.3, 1.85)]
+# the upper shelf: no higher than the claw reaches over the worktop (the third cabinet's stands above its tall jars)
+WC_SHELF = (1.62, 1.62, 1.72)
+WC_UP = WC_SHELF[0] + 0.018
+WC_BLIND = 0.68
 WALL_SPOTS = []
 for i, (a, b) in enumerate(WALL_CAB):
     la, lb = a - X0, b - X0
-    carcass(back, f'WallCab{i}', la, lb, WC_Z0, WC_Z1, -WC_D, 0.0, shelves=(1.80,))
-    n = max(1, round((b - a) / 0.5))
-    dw = (lb - la) / n
+    carcass(back, f'WallCab{i}', la, lb, WC_Z0, WC_Z1, -WC_D, 0.0, shelves=(WC_SHELF[i],))
+    # the corner over the left run has a fixed front, like the blind corner below it: the robot cannot
+    # stand where it could reach a door there
+    blind = WC_BLIND if i == 0 else 0.0
+    if blind:
+        c = (la + blind / 2, -WC_D - 0.0115, (WC_Z0 + WC_Z1) / 2)
+        dims = (blind - 0.003, 0.019, WC_Z1 - WC_Z0 - 0.004)
+        back.add(box(f'WallCab{i}_Filler', dims, c, M['white_cab'], K, bevel=0.0015), col_box(f'WallCab{i}_Filler', c, dims))
+    n = max(1, round((b - a - blind) / 0.5))
+    dw = (lb - la - blind) / n
     for j in range(n):
-        hinged_door(back, f'WallCab{i}_Door{j}', la + dw * j + 0.0015, la + dw * (j + 1) - 0.0015, WC_Z0 + 0.002, WC_Z1 - 0.002,
-                    -WC_D - 0.002, M['white_cab'], hinge='L' if j % 2 == 0 else 'R', pull_z=WC_Z0 + 0.06, catch=0.8,
-                    max_open=D(80) if (i, j) == (0, 0) else D(110))  # the first door's handle meets the side wall
-    for z in (WC_Z0 + 0.018, 1.818):
+        hinged_door(back, f'WallCab{i}_Door{j}', la + blind + dw * j + 0.0015, la + blind + dw * (j + 1) - 0.0015, WC_Z0 + 0.002, WC_Z1 - 0.002,
+                    -WC_D - 0.002, M['white_cab'], hinge='L' if j % 2 == 0 else 'R', pull_z=WC_Z0 + 0.06, catch=0.8)
+    for z in (WC_Z0 + 0.018, WC_SHELF[i] + 0.018):
         WALL_SPOTS.append((i, a, b, z))
     # LED strip under the cabinet (lights the worktop in the bake)
     back.add(box(f'WallCab{i}_LED', (lb - la - 0.06, 0.012, 0.004), ((la + lb) / 2, -WC_D + 0.04, WC_Z0 - 0.002), M['light'], K))
@@ -759,8 +820,8 @@ for k, z in enumerate((1.1, 1.45)):  # glass shelves on top of the white ones
     back.add(box(f'Fridge_Glass{k}', (FX1 - FX0 - 0.07, FD - 0.1, 0.006), ((FX0 + FX1) / 2, -FD / 2 - 0.01, z + 0.033), M['shelf_glass'], K))
 back.add(box('Fridge_Light', (0.2, 0.02, 0.006), ((FX0 + FX1) / 2, -0.3, 1.80), M['light'], K))
 fdoor = hinged_door(back, 'Fridge_Door', FX0 + 0.002, FX1 - 0.002, 0.72, 1.84, -FD - 0.004, M['steel'], hinge='R', thick=0.05,
-                    pull_z=1.25, max_open=D(100), catch=3.5, label='Fridge door', damping=2.0, friction=0.8)  # stops short of the wall
-fdoor['mass'] = 9.0
+                    pull_z=1.25, max_open=D(100), catch=3.5, label='Fridge door', damping=2.0, friction=0.8,  # stops short of the wall
+                    mass=OBJ['parts']['Fridge door']['mass'])
 # door bins with a couple of bottles (they move with the door)
 for k, z in enumerate((0.95, 1.35)):
     bn = box(f'Fridge_Door_Bin{k}', (FX1 - FX0 - 0.12, 0.1, 0.06), ((FX0 + FX1) / 2, -FD + 0.05, z), M['white_plastic'], PA)
@@ -771,20 +832,21 @@ for k, (dx, m_) in enumerate(((-0.2, 'pet'), (-0.12, 'glass'), (0.15, 'pet'))):
     parent(bt, fdoor)
 # freezer drawer
 _, FZ_SPOT = drawer(back, 'Fridge_Freezer', FX0 + 0.002, FX1 - 0.002, 0.08, 0.69, -FD - 0.004, M['steel'], FX0 + 0.045, FX1 - 0.045,
-                    box_depth=0.5, box_h=0.4, travel=0.42, label='Freezer drawer')
+                    box_depth=0.5, box_h=0.4, travel=0.42, label='Freezer drawer', pull_z=0.62)  # handle at the top of the front, in reach
 back.done()
 
 # ================= ISLAND =================
-IX, IY = (-1.0, 1.0), (-0.2, 0.7)
+IX, IY = (-1.0, 1.0), (-0.3, 0.6)   # 1.27 m from the back run: room for the robot to turn with its arms out
 icx, icy = sum(IX) / 2, sum(IY) / 2
-tex_uv(box('Island_Body', (2.0, 0.84, 0.78), (icx, icy, 0.49), M['oak'], K, bevel=0.003))
-box('Island_Kick', (1.92, 0.76, 0.1), (icx, icy, 0.05), M['kick'], K)
+IBZ = (KICK_H + 0.88) / 2
+tex_uv(box('Island_Body', (2.0, 0.84, 0.88 - KICK_H), (icx, icy, IBZ), M['oak'], K, bevel=0.003))
+box('Island_Kick', (2.0 - 2 * KICK_IN, 0.84 - 2 * KICK_IN, KICK_H), (icx, icy, KICK_H / 2), M['kick'], K)
 tex_uv(box('Island_Top', (2.06, 0.92, 0.04), (icx, icy, 0.88), M['quartz'], K, bevel=0.004))
 # collision matches what you see: the worktop overhangs the oak body by 4 cm and the toe-kick is
 # recessed, so the robot's base can get as close as the body face (not stop at the worktop edge)
 col_box('Island_Top', (icx, icy, 0.88), (2.06, 0.92, 0.04), friction=FRICTION['quartz'])
-col_box('Island_Body', (icx, icy, 0.48), (2.0, 0.84, 0.76), friction=FRICTION['wood'])
-col_box('Island_Kick', (icx, icy, 0.05), (1.92, 0.76, 0.1))
+col_box('Island_Body', (icx, icy, IBZ - 0.01), (2.0, 0.84, 0.86 - KICK_H), friction=FRICTION['wood'])
+col_box('Island_Kick', (icx, icy, KICK_H / 2), (2.0 - 2 * KICK_IN, 0.84 - 2 * KICK_IN, KICK_H))
 # pendants over the island (scanned lamp)
 PENDANTS = []
 for i, x in enumerate((-0.5, 0.5)):
@@ -794,19 +856,19 @@ for i, x in enumerate((-0.5, 0.5)):
     PENDANTS.append((x, icy, H - 0.97))
 
 # ================= DINING TABLE + CHAIRS =================
-TX, TY, TZt = 1.75, -1.35, 0.75
+TX, TY, TZt = 1.75, -1.65, 0.75   # its long side faces the island across a 0.9 m aisle, with no chairs on that side
 tex_uv(box('Table_Top', (1.4, 0.85, 0.035), (TX, TY, TZt + 0.0175), M['oak'], K, bevel=0.004))
 col_box('Table_Top', (TX, TY, TZt + 0.0175), (1.4, 0.85, 0.035), friction=FRICTION['wood'])
 for i, (dx, dy) in enumerate(((-0.62, -0.36), (0.62, -0.36), (-0.62, 0.36), (0.62, 0.36))):
     solid(f'Table_Leg_{i}', (0.045, 0.045, TZt), (TX + dx, TY + dy, TZt / 2), M['black_steel'], bevel=0.002)
 
 
-def chair(i, x, y, facing):
-    """A 4.8 kg dining chair. facing = +1 means the seat faces +Y."""
+def chair(i, x, y, yaw):
+    """A dining chair, built facing +Y and then turned by yaw about the middle of its seat."""
+    facing = 1
     seat = box(f'CHAIR_{i}', (0.44, 0.44, 0.03), (x, y, 0.455), M['oak'], P, bevel=0.004)
     tex_uv(seat)
-    seat['body'], seat['mass'], seat['friction'], seat['restitution'] = 'dynamic', 4.8, 0.6, 0.05
-    seat['kind'], seat['label'] = 'furniture', 'Chair'
+    dyn(seat, 'furniture', 'Chair')
     parts = []
     for j, (dx, dy) in enumerate(((-0.19, -0.19), (0.19, -0.19), (-0.19, 0.19), (0.19, 0.19))):
         parts.append(cyl(f'CHAIR_{i}_Leg{j}', 0.014, 0.44, (x + dx, y + dy, 0.22), M['black_steel'], P, verts=12))
@@ -819,12 +881,15 @@ def chair(i, x, y, facing):
     col_box(f'CHAIR_{i}_Back', (x, by, 0.72), (0.42, 0.03, 0.42), seat)
     for p_ in parts:
         parent(p_, seat)
+    seat.rotation_euler = (0, 0, yaw)
+    bpy.context.view_layer.update()
 
 
-chair(0, TX - 0.35, TY - 0.62, +1)
-chair(1, TX + 0.35, TY - 0.62, +1)
-chair(2, TX - 0.35, TY + 0.62, -1)
-chair(3, TX + 0.35, TY + 0.62, -1)
+# two on the wall side and one at each end, pushed in; the side facing the island is the robot's
+chair(0, TX - 0.35, TY - 0.56, 0)
+chair(1, TX + 0.35, TY - 0.56, 0)
+chair(2, TX - 0.86, TY, D(-90))
+chair(3, TX + 0.86, TY, D(90))
 
 # ================= PEDAL BIN (static, open lid) =================
 BX, BY, BR, BH = X0 + 0.25, -0.75, 0.16, 0.62
@@ -866,42 +931,54 @@ sx_w = X0 + SINK[0]
 z = empty('ZONE_Sink', (sx_w, Y1 - 0.33, 0.78), PH, size=0.1, display='CUBE')
 z['hx'], z['hy'], z['hz'] = SINK[1] / 2, 0.11, SINK[2] / 2
 
-# ================= DECOR (static, scanned) =================
-cyl('Kettle_Body', 0.075, 0.18, (0.25, Y1 - 0.25, 1.01), M['steel'], K, verts=40, bevel=0.01, r2=0.065)  # stands on its base
-cyl('Kettle_Base', 0.085, 0.02, (0.25, Y1 - 0.25, 0.91), M['black_plastic'], K, verts=40)
-cyl('Kettle_Lid', 0.04, 0.02, (0.25, Y1 - 0.25, 1.11), M['black_plastic'], K, verts=32)
-torus('Kettle_Handle', 0.07, 0.01, (0.32, Y1 - 0.25, 1.02), M['black_plastic'], K, rot=(D(90), 0, 0))
-col_cyl('Kettle', (0.25, Y1 - 0.25, 1.0), 0.08, 0.22)
-solid('Toaster', (0.28, 0.17, 0.19), (1.5, Y1 - 0.22, 0.995), M['white_cab'], bevel=0.02)
+# ================= DECOR (scanned; loose if listed in LOOSE_DECOR) =================
+# the kettle lifts off its base; the toaster is loose too
+KX, KY = 0.25, Y1 - 0.25
+cyl('Kettle_Base', 0.085, 0.02, (KX, KY, 0.91), M['black_plastic'], K, verts=40)
+col_cyl('Kettle_Base', (KX, KY, 0.91), 0.085, 0.02)
+kettle = cyl('PROP_Kettle', 0.075, 0.18, (KX, KY, 1.01), M['steel'], P, verts=40, bevel=0.01, r2=0.065)
+parent(cyl('PROP_Kettle_Lid', 0.04, 0.02, (KX, KY, 1.11), M['black_plastic'], P, verts=32), kettle)
+parent(torus('PROP_Kettle_Handle', 0.07, 0.01, (KX + 0.07, KY, 1.02), M['black_plastic'], P, rot=(D(90), 0, 0)), kettle)
+dyn(kettle, 'item', 'Kettle')
+col_cyl('Kettle', (KX, KY, 1.01), 0.075, 0.18, kettle)
+col_box('Kettle_Handle', (KX + 0.14, KY, 1.02), (0.02, 0.02, 0.14), kettle)
+toaster = box('PROP_Toaster', (0.28, 0.17, 0.19), (1.5, Y1 - 0.22, 0.995), M['white_cab'], P, bevel=0.02)
 for k in range(2):
-    box(f'Toaster_Slot{k}', (0.2, 0.03, 0.004), (1.5, Y1 - 0.25 + k * 0.06, 1.091), M['black_plastic'], K)
-ph_static('potted_plant_02', 'Plant_Counter', (X0 + 0.3, 1.62, 0.9), height=0.42, collide='cyl', max_tris=6000)
+    parent(box(f'PROP_Toaster_Slot{k}', (0.2, 0.03, 0.004), (1.5, Y1 - 0.25 + k * 0.06, 1.091), M['black_plastic'], P), toaster)
+dyn(toaster, 'item', 'Toaster')
+col_box('Toaster', (1.5, Y1 - 0.22, 0.995), (0.28, 0.17, 0.19), toaster)
+ph_decor('potted_plant_02', 'Plant_Counter', 'Pot plant', (X0 + 0.3, 1.62, 0.9), height=0.42, collide='cyl', max_tris=6000)
 ph_static('potted_plant_04', 'Plant_Floor', (X0 + 0.4, Y0 + 0.4, 0.0), height=1.1, collide='cyl')  # front-left corner, clear of the table and door
-ph_static('wooden_cutting_board', 'Board_Cutting', (X0 + 0.32, 0.25, 0.9), rot_z=D(90))
-fb, fbs = ph_static('wooden_bowl_01', 'Fruit_Bowl', (X0 + 0.33, 1.05, 0.9), height=0.09, collide='cyl', max_tris=5000)
-for k, (a, dx, dy) in enumerate((('food_apple_01', -0.04, 0.02), ('food_lime_01', 0.04, -0.03), ('food_pears_asian_01', 0.01, 0.04))):
-    ph_model(a, f'Fruit_{k}', (X0 + 0.33 + dx, 1.05 + dy, 0.92), max_tris=3000)
-ph_static('wine_bottles_01', 'Wine_Bottles', (1.72, Y1 - 0.2, 0.9), height=0.32)
-ph_static('metal_jug', 'Utensil_Jug', (1.2, Y1 - 0.15, 0.9), height=0.2, collide='cyl')
-ph_static('all_purpose_cleaner', 'Cleaner', (X0 + SINK[0] - 0.42, Y1 - 0.12, 0.9), height=0.25, collide='cyl')
+ph_decor('wooden_cutting_board', 'Board_Cutting', 'Cutting board', (X0 + 0.32, 0.25, 0.9), rot_z=D(90))
+fb, fbs = ph_decor('wooden_bowl_01', 'Fruit_Bowl', 'Fruit bowl', (X0 + 0.33, 1.05, 0.9), height=0.09, collide='ring', max_tris=5000)
+for k, (a, dx, dy) in enumerate((('food_apple_01', -0.07, -0.02), ('food_lime_01', 0.06, -0.06), ('food_pears_asian_01', 0.012, 0.05))):
+    fo, fs = ph_model(a, f'PROP_Fruit_{k}', (X0 + 0.33 + dx, 1.05 + dy, 0.918), col=P, max_tris=3000)
+    dyn(fo, 'item', 'Fruit')
+    col_ball(f'Fruit_{k}', (X0 + 0.33 + dx, 1.05 + dy, 0.918 + fs[2] / 2), min(fs) / 2, fo)
+ph_decor('wine_bottles_01', 'Wine_Bottles', 'Wine bottles', (1.72, Y1 - 0.2, 0.9), height=0.32)
+ph_decor('metal_jug', 'Utensil_Jug', 'Utensil jug', (1.2, Y1 - 0.15, 0.9), height=0.2, collide='cyl')
+ph_decor('all_purpose_cleaner', 'Cleaner', 'Cleaner', (X0 + SINK[0] - 0.42, Y1 - 0.12, 0.9), height=0.25, collide='cyl')
 # a shallow scan (38 x 30 x 12 cm): at 0.2 m high it is a 65 x 50 cm floor basket, long side along the wall
-ph_static('wicker_basket_01', 'Basket', (X1 - 0.3, 0.2, 0.0), rot_z=D(90), height=0.2)
+# along the right wall, clear of where the robot stands with the fridge door open
+ph_decor('wicker_basket_01', 'Basket', 'Basket', (X1 - 0.3, -0.6, 0.0), rot_z=D(90), height=0.2)
 
 # ================= DRILL PROPS (counted in the score) =================
 ITOP, TTOP, LTOP = 0.90, TZt + 0.035, 0.90
-mug(-0.45, 0.4, ITOP)
-glass_(-0.1, 0.05, ITOP)
-can(0.35, 0.4, ITOP)
-paper_ball(0.65, 0.1, ITOP)
-apple_o = sphere('PROP_Apple', 0.04, (0.05, 0.5, ITOP + 0.037), M['apple'], P, scale=(1, 1, 0.92))
-parent(cyl('PROP_Apple_Stem', 0.003, 0.02, (0.05, 0.5, ITOP + 0.08), M['stem'], P, verts=8), apple_o)
-dyn(apple_o, 0.18, 0.6, 0.2, 'item', 'Apple')
-col_ball('Apple', (0.05, 0.5, ITOP + 0.037), 0.039, apple_o)
-plate(TX - 0.35, TY + 0.15, TTOP)
-bowl(TX + 0.25, TY - 0.05, TTOP)
-bottle(TX + 0.5, TY + 0.25, TTOP)
-takeaway(TX - 0.1, TY - 0.22, TTOP)
-banana(X0 + 0.32, 0.75, LTOP)
+# each stands within the claw's reach of an edge the robot can get to (tests/KitchenFit.test.ts)
+mug(-0.45, 0.3, ITOP, turn=D(-90))   # handle away from the back run, where the robot comes at it from
+glass_(-0.1, -0.05, ITOP)
+can(0.35, 0.3, ITOP)
+paper_ball(0.65, 0.0, ITOP)
+apple_o = sphere('PROP_Apple', 0.034, (0.05, 0.4, ITOP + 0.031), M['apple'], P, scale=(1, 1, 0.92))
+parent(cyl('PROP_Apple_Stem', 0.003, 0.02, (0.05, 0.4, ITOP + 0.068), M['stem'], P, verts=8), apple_o)
+dyn(apple_o, 'item', 'Apple')
+col_ball('Apple', (0.05, 0.4, ITOP + 0.031), 0.033, apple_o)
+TEDGE = TY + 0.425   # the table's edge on the island side
+plate(TX - 0.4, TEDGE - 0.17, TTOP)
+bowl(TX + 0.02, TEDGE - 0.13, TTOP)
+takeaway(TX + 0.32, TEDGE - 0.1, TTOP)
+bottle(TX + 0.56, TEDGE - 0.22, TTOP)
+banana(X0 + 0.44, 0.75, LTOP)
 
 # ================= CONTENTS (kind 'item': realism and practice, not scored) =================
 n_items = 0
@@ -915,31 +992,31 @@ def nm_(base):
 
 YW = Y1 - 0.17  # wall-cabinet shelf centre line (world y)
 # left wall cabinet: plates on the bottom shelf, bowls and tumblers on the top shelf
-for sx in (-2.55, -2.05):
+for sx in (-2.12, -1.84):
     for k in range(4):
-        plate(sx, YW, WC_Z0 + 0.018 + k * 0.0205, kind='item', label='Dinner plate', name=nm_('DinnerPlate'))
+        flat_plate(sx, YW, WC_Z0 + 0.018 + k * 0.0205, 'Dinner plate', nm_('DinnerPlate'))
 for k in range(4):
-    plate(-1.7, YW, WC_Z0 + 0.018 + k * 0.0205, kind='item', label='Side plate', name=nm_('SidePlate'), r=0.105, mat='stoneware')
-for sx in (-2.8, -2.6, -2.4, -2.2):  # bowls side by side (nested bowls would need concave colliders)
-    bowl(sx, YW, 1.818, kind='item', label='Cereal bowl', name=nm_('CerealBowl'))
-for k, sx in enumerate((-1.95, -1.83, -1.71, -1.59)):
-    glass_(sx, YW + (0.05 if k % 2 else -0.05), 1.818, kind='item', label='Tumbler', name=nm_('Tumbler'))
+    flat_plate(-1.58, YW, WC_Z0 + 0.018 + k * 0.0205, 'Side plate', nm_('SidePlate'), r=0.105, mat='stoneware')
+for sx in (-2.2, -2.02, -1.84, -1.66):  # bowls side by side at the back (nested bowls would need concave colliders)
+    bowl(sx, YW + 0.07, WC_UP, kind='item', label='Cereal bowl', name=nm_('CerealBowl'))
+for sx in (-2.15, -1.95, -1.75, -1.55):  # tumblers in a row in front of them
+    glass_(sx, YW - 0.1, WC_UP, kind='item', label='Tumbler', name=nm_('Tumbler'))
 # middle wall cabinet: mugs below, glasses above
 for k in range(6):
     mug(-0.25 + (k % 3) * 0.14, YW + (0.06 if k < 3 else -0.07), WC_Z0 + 0.018, kind='item', label='Coffee mug',
         mat='mug2' if k % 2 else 'mug', name=nm_('CoffeeMug'))
 for k in range(4):
-    glass_(0.2 + k * 0.09, YW, 1.818, kind='item', label='Tumbler', name=nm_('Tumbler'))
+    glass_(0.2 + k * 0.09, YW, WC_UP, kind='item', label='Tumbler', name=nm_('Tumbler'))
 # right wall cabinet: storage jars
 for k, (fill, lab) in enumerate((('pasta', 'Pasta jar'), ('rice', 'Rice jar'), ('pasta', 'Pasta jar'))):
     jar(1.42 + k * 0.12, YW, WC_Z0 + 0.018, fill, lab, nm_('Jar'))
 
-# base cabinets: pot, pan, mixing bowls; a towel in the drawers
+# base cabinets, all on the shelf (the claw does not reach the cupboard floors): mixing bowls, pot, pan
 pot_o, pot_sz = ph_model('pot_enamel_01', 'PROP_Pot', (0, 0, 0), col=P, height=0.14, max_tris=5000)
 spots = [s for s in CONTENT_SPOTS if s[5] == 'shelf']
-lows = [s for s in CONTENT_SPOTS if s[5] == 'low']
+lows = spots[3:5]
 pot_o.location = (lows[0][0][0], lows[0][0][1], lows[0][3])
-dyn(pot_o, 1.6, 0.5, 0.05, 'item', 'Cooking pot')
+dyn(pot_o, 'item', 'Cooking pot')
 col_cyl('Pot_Bottom', (pot_o.location.x, pot_o.location.y, lows[0][3] + 0.005), pot_sz[0] * 0.38, 0.01, pot_o)
 col_ring('Pot', (pot_o.location.x, pot_o.location.y, 0), pot_sz[0] * 0.38, pot_sz[2] * 0.9, 0.01, 14, pot_o, z0=lows[0][3])
 pan_x, pan_y, pan_z = lows[1][0][0] - 0.08, lows[1][0][1], lows[1][3]  # handle points +x: keep it clear of the side
@@ -947,12 +1024,12 @@ pan = lathe(nm_('FryingPan'), [(0, 0), (0.1, 0), (0.12, 0.045), (0.125, 0.05), (
             (pan_x, pan_y, pan_z), M['pan'], P)
 hd = box(f'{pan.name}_Handle', (0.18, 0.025, 0.012), (pan_x + 0.2, pan_y, pan_z + 0.045), M['black_plastic'], P, bevel=0.004)
 parent(hd, pan)
-dyn(pan, 1.1, 0.5, 0.05, 'item', 'Frying pan')
+dyn(pan, 'item', 'Frying pan')
 col_cyl(pan.name[5:], (pan_x, pan_y, pan_z + 0.003), 0.11, 0.006, pan)
 col_ring(pan.name[5:] + '_Rim', (pan_x, pan_y, 0), 0.118, 0.045, 0.008, 14, pan, z0=pan_z + 0.004)
 col_box(pan.name[5:] + '_Handle', (pan_x + 0.2, pan_y, pan_z + 0.045), (0.18, 0.025, 0.012), pan)
 for k, s in enumerate(spots[:3]):
-    bowl(s[0][0], s[0][1], s[3], kind='item', label='Mixing bowl', name=nm_('MixingBowl'), mat='stoneware' if k % 2 else 'ceramic')
+    bowl(s[0][0], s[0][1], s[3], kind='item', label='Mixing bowl', name=nm_('MixingBowl'), mat='stoneware' if k % 2 else 'ceramic', r=0.12)
 # drawers: cutlery trays and folded towels move with the drawer (part of it, not loose)
 for k, (fr, name, bx, by, bz, bw, bd) in enumerate(DRAWER_SPOTS):
     part = bpy.data.objects[f'PART_{name}']
@@ -963,17 +1040,19 @@ for k, (fr, name, bx, by, bz, bw, bd) in enumerate(DRAWER_SPOTS):
         for c in range(5):
             it = box(f'{name}_Cutlery{c}', (0.012, 0.2, 0.004), fr.w(bx - 0.12 + c * 0.06, by, bz + 0.014), M['chrome'], PA, bevel=0.0015, rot=rz)
             parent(it, part)
+        part['mass'] += OBJ['parts']['Drawer']['cutlery']
     else:
         tw = box(f'{name}_Towel', (min(bw, 0.3), 0.22, 0.03), fr.w(bx, by, bz + 0.015), M['towel'], PA, bevel=0.01, rot=rz)
         uv_cube(tw, 0.3)
         parent(tw, part)
+        part['mass'] += OBJ['parts']['Drawer']['towel']
 # fridge: milk, juice, eggs, butter and jars on the shelves
 FW = lambda lx, lz: (X0 + lx, Y1 - 0.34, lz)
 fx = (FX0 + FX1) / 2
-carton(*FW(fx - 0.25, 0.73), (0.07, 0.07, 0.24), ('carton', 'carton_blue'), 'Milk', nm_('Milk'), 1.05)
-carton(*FW(fx - 0.14, 0.73), (0.07, 0.07, 0.24), ('carton', 'carton_orange'), 'Orange juice', nm_('Juice'), 1.05)
-carton(*FW(fx + 0.1, 1.139), (0.15, 0.1, 0.07), ('egg_box', 'egg_box'), 'Eggs', nm_('Eggs'), 0.42, gable=False)
-carton(*FW(fx - 0.15, 1.139), (0.12, 0.07, 0.045), ('butter', 'butter'), 'Butter', nm_('Butter'), 0.25, gable=False)
+carton(*FW(fx - 0.25, 0.73), (0.07, 0.07, 0.24), ('carton', 'carton_blue'), 'Milk', nm_('Milk'))
+carton(*FW(fx - 0.14, 0.73), (0.07, 0.07, 0.24), ('carton', 'carton_orange'), 'Orange juice', nm_('Juice'))
+carton(*FW(fx + 0.1, 1.139), (0.15, 0.1, 0.07), ('egg_box', 'egg_box'), 'Eggs', nm_('Eggs'), gable=False)
+carton(*FW(fx - 0.15, 1.139), (0.12, 0.07, 0.045), ('butter', 'butter'), 'Butter', nm_('Butter'), gable=False)
 jar(*FW(fx + 0.15, 0.73), 'rice', 'Yoghurt', nm_('Yoghurt'), h=0.1, r=0.045)
 jar(*FW(fx - 0.05, 1.489), 'pasta', 'Jam', nm_('Jam'), h=0.11, r=0.04)
 
