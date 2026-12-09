@@ -14,8 +14,9 @@ import { readSceneMeta } from '../../src/physics/sceneMeta';
 
 const W = 1280;
 const H = 720;
-/** vertical field of view of a phone's main camera held sideways (about 69 degrees across) */
-const FOV_Y = 42;
+/** vertical field of view of a phone's main camera held sideways (about 69 degrees across); ?fov=75
+ * gives an ultra-wide lens (about 108 degrees across) */
+const FOV_Y = Number(new URLSearchParams(location.search).get('fov')) || 42;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1);

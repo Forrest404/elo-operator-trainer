@@ -11,7 +11,7 @@ is right the first time. They also asked for the phone to use its widest camera 
 
 1. **Instant direction coverage on the phone.** A ring over the camera image shows which directions the
    phone has filmed, filling in with each photo kept. It reacts at once, from the phone's motion sensors.
-2. **A map of the room so far, refreshed every ~10–15 s.** A top-down map built on the computer from the
+2. **A map of the room so far, refreshed every ~15–30 s.** A top-down map built on the computer from the
    photos received so far: floor seen, things standing, walls, the gaps inside the room not seen yet, and
    where the phone has been. Shown small on the phone (tap to enlarge) and large on the laptop page.
 3. **The widest back camera, picked automatically** (the ultra-wide lens where the phone has one).
@@ -38,13 +38,15 @@ is right the first time. They also asked for the phone to use its widest camera 
   memory peaks around 8.8 GB. The final build of 48 photos takes about a minute.
 - Only one model job runs at a time. A preview and the final build of the same scan never run together.
   While another room is being built, there is no map; the ring and hints still work.
+- Loading the model takes about 50 s (most of it building the image encoder), longer than a whole walk.
+  So it is loaded once, when `npm run room` starts, and kept (about 5 GB while the scanner runs).
 - iPhone Safari asks permission for motion sensors, and only after a tap. The existing Start tap asks for
-  it. Without the permission, the ring is filled from photo count alone (see below) and the map is fixed.
+  it. Without the permission, there is no ring and the map is drawn fixed (north up).
 - Browsers don't report a lens's field of view. The widest camera is found from its name or its zoom range.
 
 ## Approaches considered
 
-1. **Phone: instant direction coverage plus a map every ~10–15 s, on the phone and the laptop.** Works
+1. **Phone: instant direction coverage plus a map every ~20 s, on the phone and the laptop.** Works
    on iPhone and Android; the map lags a little. **Picked by the user.**
 2. A map preview on the laptop only. Simpler, but the person filming has to look away from the phone.
 3. A truly live 3D view on the phone using WebXR with ARCore. Real time, but Android only: iPhone Safari
@@ -52,46 +54,57 @@ is right the first time. They also asked for the phone to use its widest camera 
 
 ## Design
 
-### The preview worker (computer)
+### The worker (computer)
 
-- New `roomscan/pipeline/preview.py <room folder>`: loads MapAnything once and keeps it loaded. In a loop,
-  whenever at least 8 photos exist and at least 6 new ones have come in since the last map, it builds
-  a map. It uses at most 16 photos: the newest 4, plus the rest spread evenly over all the earlier
-  ones (so the map covers the whole walk, and the latest area is always in it). It writes
-  `preview.json` into the room folder (temp file, then rename). It stops when told to (a `stop` file
-  or its stdin closing) and exits.
-- The map frame is computed as the final build does it: `level_room`, then `wall_direction` so the walls
-  run along the map's axes, then the same phone-height scale guess. It is the same frame the final build
-  would use, so the map looks like the room that comes out.
-- The map is a grid of 8 cm cells, from `columns` and `free_floor`:
+- `roomscan/pipeline/worker.py` is started by the server when `npm run room` starts. It loads MapAnything
+  once, says `{"ready": true}` on stdout, and then does what the server sends on stdin, one JSON line at a
+  time, one job at a time:
+  - `{"map": "<room folder>"}`: map that scan while it is filmed, until told otherwise; `{"map": null}`
+    stops mapping.
+  - `{"build": "<room folder>"}`: stop mapping, build the room with the loaded model, reply
+    `{"built": "<room folder>", "ok": true|false}`.
+
+  Because one process does both, a map and a build never hold the graphics memory together, and builds no
+  longer load the model (about 45 s faster). A job's output goes to `preview.log` or `run.log` in the room
+  folder; the worker's own to `worker.log`. It exits when its stdin closes.
+- A map is made whenever at least 8 photos exist and 6 new ones have come in (`preview.map_once`). It uses
+  up to 24 photos: the newest 4, and the rest spread over the directions filmed (12 sectors of 30°, floor
+  shots in a group of their own, taken in turn), or spread over the walk when there are no headings. 24
+  photos take about 14 s (26 s on a busy machine); with 16 the gaps came out too large to be useful.
+- The map frame is the final build's: `level_room` (floor, up, scale), then `wall_direction`, so the walls
+  run along the map's axes. It is not given the final build's quarter turn, so the laptop map and the
+  built room may be turned 90° from each other.
+- The map is a grid of 8 cm cells, from `columns` of the most confident 90% of points:
   - `.` floor seen
   - `#` something standing (top 0.05–1.3 m)
   - `W` wall or tall furniture (top > 1.3 m)
-  - `?` gap: inside the room's outline but not seen (the outline is `fill_holes` of seen floor plus
-    standing things, grown by 2 cells; specks of fewer than 3 cells are not shown)
+  - `?` gap: a part of the room not seen yet (below)
   - a space: outside the room
-- `preview.json`: `{version: 1, made, photosUsed, photosTotal, cell, x0, z0, nx, nz, rows: [string],
-  cams: [[x, z, yawDeg]], coverage, compassOffsetDeg | null}`. `coverage` = seen floor / (seen floor + gaps).
-  `cams` holds the photos used, in order, so the last one is the latest known position.
-- **Compass to map.** With each photo, the phone sends the compass heading and pitch it had (headers
-  `x-heading` and `x-pitch`). The server saves them in `images/headings.json`. The worker finds the offset
-  between compass and map: the median of (compass heading − map yaw) over the photos used. That lets the
-  phone turn the map so the way it faces is up. If there are no headings, `compassOffsetDeg` is null.
+- **Gaps.** Within the box round everything seen, flood out from the cells the phone has been in, through
+  every cell that is not a wall (walls first grown by 2 cells, so the flood doesn't leak through gaps in
+  them). Unseen cells the flood reaches are gaps, if the patch is at least 3×3 cells somewhere and 12
+  cells in all. So the space behind a wall is outside, and a corner not filmed is a gap.
+- `preview.json`: `{version: 1, made, photosUsed, photosTotal, seconds, cell, x0, z0, nx, nz,
+  rows: [string], cams: [[x, z, yawDeg]], coverage, compassOffsetDeg | null}`. `coverage` = seen floor /
+  (seen floor + gaps).
+- **Heading to map.** With each photo, the phone sends its heading and pitch (headers `x-heading` and
+  `x-pitch`). The heading is in the motion sensors' own frame, not true north: the map only needs the
+  offset between the two, which is the mean of (heading − map yaw) over the photos used, worked out again
+  from those within 30° of it. No headings: `compassOffsetDeg` is null.
 
 ### The server
 
-- The preview worker starts on a session's first photo. There is one at a time. It doesn't start if a
-  final build is running or queued. When the build queue empties and a scan is still uploading, it
-  starts then.
-- It is stopped on Finish (before the scan joins the build queue), when the session expires, and when the
-  server stops. The final build may start only once the worker has exited, so the two never hold the
-  graphics memory together.
-- `GET /api/session/<id>/preview` returns `preview.json`, or 204 when there isn't one yet. It also says
-  whether the map is paused because another room is being built. Same access as the session status
-  (knowing the session id), so the phone gets it through the public link.
-- Photo uploads accept the optional `x-heading` and `x-pitch` headers (numbers; anything else is ignored).
-- The worker's output goes to `preview.log` in the room folder. If it crashes, the scan carries on without
-  a map. The phone shows "map unavailable"; nothing else changes.
+- The newest scan still filming gets the maps. There are none while a room is built or waiting to be.
+- On Finish, mapping that scan stops before its build is sent.
+- `GET /api/session/<id>/preview` returns `{state, map}`, where `state` is one of `off`, `starting`,
+  `loading` (the model is still loading), `waiting` (not enough photos yet), `working`, `paused` (another
+  room is being built) or `failed`. Same access as the session status, so the phone gets it through the
+  public link.
+- Photo uploads accept the optional `x-heading` and `x-pitch` headers. They are saved in
+  `images/headings.json` (heading taken mod 360; pitch outside ±90° is dropped; anything else is ignored).
+- A worker that dies is started again. A build it was doing fails ("stopped"), and the next room is built.
+  If it dies twice without ever getting ready, it is given up: maps say `failed` and rooms fail with "the
+  3D model could not be loaded". A build running over 30 min is stopped by restarting the worker.
 
 ### The phone page
 
@@ -104,17 +117,16 @@ is right the first time. They also asked for the phone to use its widest camera 
 
   The chosen lens shows in small text ("Ultra wide lens"), so a person knows. Remember the choice for
   that phone (localStorage, by label).
-- **Motion sensors.** Request permission on the Start tap (iOS). Use the compass heading
-  (`webkitCompassHeading` on iOS, `deviceorientationabsolute` on Android) and the camera's pitch, both
-  corrected for holding the phone sideways (`screen.orientation.angle`).
+- **Motion sensors.** Request permission on the Start tap (iOS). From `deviceorientation` (alpha, beta,
+  gamma), turn the back camera's direction (−z) into the world: its heading (clockwise, in the sensors'
+  own frame, which the map lines itself up with) and its pitch. This works however the phone is held.
 - **The ring** sits bottom-left over the camera image, about 120 px. It has 24 sectors of 15°, in two
   bands:
   - outer band: level (camera within ±25° of horizontal)
   - inner band: floor (camera 25–70° down)
 
   A sector fills when a photo is kept while the camera points there. A marker shows where the phone
-  points now. Without the motion permission, the ring shows only the photo count, and the hint says
-  "turn slowly all the way round".
+  points now. Without the motion permission there is no ring, and the hints go by the map alone.
 - **The map** sits top-right, about 140 px. Tap it to enlarge it; tap again to shrink it. It is drawn
   heads-up when the compass offset is known, otherwise fixed. It shows:
   - floor light, standing things dark, walls darker
@@ -122,13 +134,17 @@ is right the first time. They also asked for the phone to use its widest camera 
   - the camera path as dots
   - "you are here" as an arrow at the last known position, pointing the way the phone faces now
 
-  It shows "map in Ns…" before the first one arrives, and its age ("12 s ago"). It polls
+  It shows "map after N more photos" or "map coming…" before the first one arrives, then the coverage and
+  its age ("62% · 12 s ago"). It polls
   `/preview` every 3 s.
 - **The hint line**, by priority:
   1. the floor band is under half filled → tilt down for the floor
   2. the level band is under 80% filled → turn towards the empty part of the ring
-  3. the map coverage is under 85% → walk towards the orange gaps
-  4. otherwise → "looks complete: press Finish"
+  3. no map yet → keep going round
+  4. the map coverage is under 75% → walk towards the orange gaps
+  5. otherwise → "looks complete: press Finish"
+
+  75%: a complete walk of the test kitchen comes out at about 80% (what is under furniture never shows).
 - Finish is never blocked.
 
 ### The laptop page
@@ -156,3 +172,17 @@ heading.
 
 The exact look (colours from the existing pages: dark #1b1d21, orange #F0561C, green #43C463), the ring
 and map sizes, the hint wording, and the polling details, within the numbers above.
+
+## Measured (2026-12-09)
+
+- Headless full check with the rendered kitchen walk and fake sensors: the first map appears on the phone
+  and the laptop about 25 s after Start (the model was already loaded), then every ~25 s on a busy machine.
+  The room builds in 52 s after Finish.
+- **The ultra-wide lens builds better rooms.** The same kitchen walk rendered at 108° across instead of 69°:
+  worktop tops at 0.86 m instead of 0.98 m (true 0.9), the scan's own scale right (no phone-height guess
+  needed), 253 physics boxes instead of 911, straighter walls and less clutter.
+- Two real scans of a small cluttered bedroom failed with "no floor found": the floor was hidden under a
+  bed, bags and clothes, so no plane caught it. Up now comes from a filmed ceiling when there is one, and
+  the floor is where the room's points start; a ceiling at a believable height (2.2–3.2 m) also checks the
+  scale. Those scans still fail ("not enough free floor"): their 3D result is smeared, and the map would
+  have shown it as mostly orange.

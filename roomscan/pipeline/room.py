@@ -67,7 +67,10 @@ def build_layout(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, photos
     taking scan coordinates to the room."""
     notes = []
     lev = G.level_room(pts, cams, cam_down)
-    if lev.scale_guessed:
+    if lev.scale_from == "ceiling":
+        notes.append(f"scale set from the ceiling, taken as {G.CEILING_HEIGHT} m (the scan put it at "
+                     f"{G.CEILING_HEIGHT / lev.scale:.2f} m)")
+    elif lev.scale_from == "phone":
         notes.append(f"scale set from a phone height of {G.PHONE_HEIGHT} m (the scan put it at "
                      f"{G.PHONE_HEIGHT / lev.scale:.2f} m)")
     p = lev.apply(pts)
@@ -138,7 +141,7 @@ def build_layout(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, photos
         "spawn": [float(spawn[0]), float(spawn[1])],
         "bin": [float(bin_xz[0]), float(bin_xz[1])],
         "props": props,
-        "scale": {"factor": float(lev.scale), "guessed": bool(lev.scale_guessed), "phoneHeight": float(lev.phone_height)},
+        "scale": {"factor": float(lev.scale), "guessed": bool(lev.scale_guessed), "from": lev.scale_from, "phoneHeight": float(lev.phone_height)},
         "notes": notes,
     }
     return layout, M

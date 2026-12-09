@@ -7,35 +7,44 @@ import { request } from 'node:http';
 // @ts-expect-error plain JS module
 import { createRoomServer } from '../roomscan/server.mjs';
 
-/** a stand-in for the Python pipeline: writes status.json and the room files after a moment */
-const FAKE_PIPELINE = `
-const fs = require('fs'), path = require('path');
-const dir = process.argv[2];
-const st = (o) => fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify(o));
-st({ stage: '3d', percent: 15, message: 'working' });
-if (fs.existsSync(path.join(dir, 'preview.alive'))) { st({ stage: 'failed', percent: 100, message: 'the map maker was still running' }); process.exit(1); }
+/**
+ * A stand-in for roomscan/pipeline/worker.py, speaking its protocol: JSON lines in ({map: dir|null},
+ * {build: dir}), JSON lines out ({ready}, {built, ok}). It logs what it does to an events file. How a
+ * build goes depends on the photo count: 13 fails, 14 hangs, 15 crashes the worker; else done in 150 ms.
+ */
+const FAKE_WORKER = `
+const fs = require('fs'), path = require('path'), readline = require('readline');
+const events = process.argv[2], loadMs = Number(process.argv[3] || 20);
+const log = (e) => fs.appendFileSync(events, e + '\\n');
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+const photos = (d) => fs.readdirSync(path.join(d, 'images')).filter((f) => f.endsWith('.jpg')).length;
+let mapDir = null;
+const mapTo = (d) => { if (d === mapDir) return; if (mapDir) log('stop ' + path.basename(mapDir)); mapDir = d; if (d) log('start ' + path.basename(d)); };
+setInterval(() => { if (mapDir && photos(mapDir) >= 8) fs.writeFileSync(path.join(mapDir, 'preview.json'), JSON.stringify({ version: 1, rows: ['..'], photosTotal: photos(mapDir), made: photos(mapDir) })); }, 30);
+function build(dir) {
+  const st = (o) => fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify(o));
+  log('build ' + path.basename(dir));
+  st({ stage: '3d', percent: 15, message: 'working' });
+  const n = photos(dir);
+  if (n === 14) return;
+  if (n === 15) process.exit(2);
+  setTimeout(() => {
+    if (n === 13) { st({ stage: 'failed', percent: 100, message: 'no floor found' }); return out({ built: dir, ok: false }); }
+    fs.writeFileSync(path.join(dir, 'layout.json'), '{"version":1}');
+    fs.writeFileSync(path.join(dir, 'scan.glb'), 'glb');
+    st({ stage: 'done', percent: 100, message: 'your room is ready' });
+    out({ built: dir, ok: true });
+  }, 150);
+}
 setTimeout(() => {
-  if (fs.readdirSync(path.join(dir, 'images')).length === 14) return setInterval(() => {}, 1000); // hangs
-  if (fs.readdirSync(path.join(dir, 'images')).length === 13) { st({ stage: 'failed', percent: 100, message: 'no floor found' }); process.exit(1); }
-  fs.writeFileSync(path.join(dir, 'layout.json'), '{"version":1}');
-  fs.writeFileSync(path.join(dir, 'scan.glb'), 'glb');
-  st({ stage: 'done', percent: 100, message: 'your room is ready' });
-}, 150);
-`;
-/** a stand-in for preview.py: marks itself alive, logs start and stop, writes a map with the photo count */
-const FAKE_PREVIEW = `
-const fs = require('fs'), path = require('path');
-const dir = process.argv[2], alive = path.join(dir, 'preview.alive'), events = path.join(dir, '..', '..', 'preview-events');
-fs.writeFileSync(alive, '1');
-fs.appendFileSync(events, 'start ' + path.basename(dir) + '\\n');
-const bye = () => { try { fs.unlinkSync(alive); } catch {} fs.appendFileSync(events, 'stop ' + path.basename(dir) + '\\n'); process.exit(0); };
-process.on('SIGTERM', bye);
-process.stdin.on('end', bye);
-process.stdin.resume();
-setInterval(() => {
-  const n = fs.readdirSync(path.join(dir, 'images')).filter((f) => f.endsWith('.jpg')).length;
-  if (n >= 8) fs.writeFileSync(path.join(dir, 'preview.json'), JSON.stringify({ version: 1, rows: ['..'], photosTotal: n }));
-}, 30);
+  out({ ready: true });
+  readline.createInterface({ input: process.stdin }).on('line', (l) => {
+    const c = JSON.parse(l);
+    if ('map' in c) mapTo(c.map);
+    if (c.build) { mapTo(null); build(c.build); }
+  });
+}, loadMs);
+process.stdin.on('end', () => process.exit(0));
 `;
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(2000, 7)]);
 
@@ -49,9 +58,8 @@ async function start(o: Record<string, unknown> = {}) {
   writeFileSync(join(dist, 'index.html'), '<!doctype html>trainer');
   writeFileSync(join(dist, 'room.html'), '<!doctype html>room page');
   writeFileSync(join(dist, 'sw.js'), 'self.x=1');
-  writeFileSync(join(root, 'fake.cjs'), FAKE_PIPELINE);
-  writeFileSync(join(root, 'preview.cjs'), FAKE_PREVIEW);
-  server = createRoomServer({ dist, rooms: join(root, 'rooms'), pipeline: ['node', join(root, 'fake.cjs')], preview: ['node', join(root, 'preview.cjs')], publicUrl: () => 'https://example.test', minPhotos: 12, ...o });
+  writeFileSync(join(root, 'fake.cjs'), FAKE_WORKER);
+  server = createRoomServer({ dist, rooms: join(root, 'rooms'), worker: ['node', join(root, 'fake.cjs'), join(root, 'preview-events'), String(o.loadMs ?? 20)], publicUrl: () => 'https://example.test', minPhotos: 12, ...o });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
@@ -241,15 +249,25 @@ describe('room server sessions', () => {
       expect((await preview(s.id)).state).toBe('working');
     });
 
-    it('stops the map maker before the room is built, so the two never run together', async () => {
+    it('stops mapping before the room is built, so the two never run together', async () => {
       await start();
       const s = await newSession();
       await upload(s, 12);
       await until(() => events().length === 1);
       await post(`/api/session/${s.id}/finish`, undefined, { 'x-token': s.token });
       const done = await waitFor(s.id, (x) => x.state === 'done' || x.state === 'failed');
-      expect(done.state).toBe('done'); // the fake build fails if the map maker is still alive
-      expect(events()[1]).toMatch(/^stop /);
+      expect(done.state).toBe('done');
+      expect(events().map((e) => e.split(' ')[0])).toEqual(['start', 'stop', 'build']);
+    });
+
+    it('while the 3D model loads, the map says so and a finished scan waits for it', async () => {
+      await start({ loadMs: 600 });
+      const s = await newSession();
+      await upload(s, 12);
+      expect((await preview(s.id)).state).toBe('loading');
+      await post(`/api/session/${s.id}/finish`, undefined, { 'x-token': s.token });
+      expect((await json(fetch(`${base}/api/session/${s.id}`))).state).toBe('queued');
+      await waitFor(s.id, (x) => x.state === 'done');
     });
 
     it('makes no map while another room is being built, and the newest scan gets the map maker', async () => {
@@ -280,12 +298,27 @@ describe('room server sessions', () => {
       expect(startB.slice(6)).not.toBe(stopA.slice(5));
     });
 
-    it('a map maker that crashes leaves the scan going, with no map', async () => {
-      await start({ preview: ['node', '-e', 'process.exit(3)'] });
+    it('a worker that never starts leaves the scan going, with no map, and the room fails with a clear message', async () => {
+      await start({ worker: ['node', '-e', 'process.exit(3)'] });
       const s = await newSession();
       await upload(s, 2);
       await until(async () => (await preview(s.id)).state === 'failed');
-      expect((await upload(s, 1)).photos).toBe(3);
+      expect((await upload(s, 10)).photos).toBe(12);
+      await post(`/api/session/${s.id}/finish`, undefined, { 'x-token': s.token });
+      const f = await waitFor(s.id, (x) => x.state === 'failed');
+      expect(f.status.message).toMatch(/3D model/);
+    });
+
+    it('a worker that crashes in a build fails that room, starts again, and builds the next', async () => {
+      await start();
+      const a = await newSession();
+      await upload(a, 15);
+      await post(`/api/session/${a.id}/finish`, undefined, { 'x-token': a.token });
+      const b = await newSession();
+      await upload(b, 12);
+      await post(`/api/session/${b.id}/finish`, undefined, { 'x-token': b.token });
+      expect((await waitFor(a.id, (x) => x.state === 'failed')).status.message).toMatch(/stopped/);
+      await waitFor(b.id, (x) => x.state === 'done');
     });
 
     it('keeps the heading and tilt the phone sends with each photo, ignoring nonsense', async () => {

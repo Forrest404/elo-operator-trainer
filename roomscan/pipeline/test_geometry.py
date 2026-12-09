@@ -71,6 +71,48 @@ def test_floor_is_not_the_table_or_the_worktop(room):
     assert up @ [0, 1, 0] > 0.99 and abs(d) < 0.01
 
 
+def cluttered_bedroom(seed=0, scale=1.0):
+    """A small room as a real phone scan of a bedroom came out: a ceiling filmed a lot, the floor mostly
+    hidden under a bed, bags and clothes (only a thin, noisy layer of it seen), phones held anywhere
+    from knee to head height, pointing every way."""
+    rng = np.random.default_rng(seed)
+    parts = [
+        surface(rng, [0, 0, 0], [3, 0, 3.5], 2500) + rng.normal(0, 0.03, (2500, 3)) * [0, 1, 0],  # a little floor, noisy
+        surface(rng, [0, 2.45, 0], [3, 2.45, 3.5], 40000),  # the ceiling
+        surface(rng, [0, 0, 0], [3, 2.45, 0], 12000),
+        surface(rng, [0, 0, 3.5], [3, 2.45, 3.5], 12000),
+        surface(rng, [0, 0, 0], [0, 2.45, 3.5], 12000),
+        surface(rng, [3, 0, 0], [3, 2.45, 3.5], 12000),
+        surface(rng, [0, 0.55, 0], [1.4, 0.55, 2.0], 15000),  # bed
+        surface(rng, [1.8, 0.05, 0.2], [2.9, 0.5, 1.5], 20000),  # bags and clothes heaped on the floor
+        surface(rng, [2.3, 0.75, 2.6], [3.0, 0.75, 3.5], 6000),  # desk
+    ]
+    pts = np.concatenate(parts) + rng.normal(0, 0.006, (sum(len(q) for q in parts), 3))
+    a = np.linspace(0, 2 * np.pi, 40, endpoint=False)
+    cams = np.c_[1.5 + 0.6 * np.cos(a), rng.uniform(0.6, 1.8, len(a)), 1.75 + 0.8 * np.sin(a)]
+    down = np.tile([0, -1.0, 0], (len(a), 1)) + rng.normal(0, 0.35, (len(a), 3))
+    return random_frame(pts * 1.0, cams, down, scale=scale, seed=seed + 3)
+
+
+def test_a_floor_hidden_under_clutter_is_found_below_a_filmed_ceiling():
+    pts, cams, down = cluttered_bedroom()
+    lev = G.level_room(pts, cams, down)
+    p = lev.apply(pts)
+    assert np.median(p[:2500, 1]) == pytest.approx(0.0, abs=0.04)  # the floor at 0
+    assert np.median(p[2500:42500, 1]) == pytest.approx(2.45, abs=0.06)  # the ceiling level and up top
+
+
+def test_a_filmed_ceiling_sets_the_scale_when_the_scan_gets_it_wrong():
+    pts, cams, down = cluttered_bedroom(scale=1.4)  # the 3D step made the room 40% too big
+    lev = G.level_room(pts, cams, down)
+    assert lev.scale_from == "ceiling"
+    assert lev.ceiling == pytest.approx(2.45, abs=0.05)
+    assert lev.scale == pytest.approx(1 / 1.4, rel=0.05)
+    # a ceiling at a believable height is left as the scan has it, wherever the phone was held
+    lev = G.level_room(*cluttered_bedroom(scale=1.1))
+    assert lev.scale == 1.0 and lev.scale_from == "scan"
+
+
 def test_wall_direction_finds_the_walls():
     pts, _, _ = made_up_room()
     a = np.radians(25)

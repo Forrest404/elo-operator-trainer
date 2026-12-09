@@ -138,7 +138,7 @@ git clone https://github.com/facebookresearch/map-anything ~/.cache/elo-roomscan
 uv pip install --python ~/.cache/elo-roomscan/venv/bin/python -e ~/.cache/elo-roomscan/src/map-anything -r roomscan/pipeline/requirements.txt
 ```
 
-The 3D model's weights (about 5 GB) download the first time a room is built.
+The 3D model's weights (about 5 GB) download the first time the scanner starts.
 
 Then, every time:
 
@@ -146,9 +146,14 @@ Then, every time:
    ```bash
    npm run room
    ```
-2. Open http://localhost:8790/room.html on this computer. It shows a QR code.
+2. Open http://localhost:8790/room.html on this computer. It shows a QR code. The scanner loads the 3D
+   model when it starts (about a minute) and keeps it loaded, using about 5 GB of memory, until you stop
+   it with Ctrl-C.
 3. Scan the code with your phone's camera and open the link. Press **Start**, hold the phone sideways at
-   chest height and walk slowly round the room, then press **Finish**.
+   chest height and walk slowly round the room. The phone uses its widest lens. A ring shows the
+   directions you have filmed, and every 20 s or so a map of the room so far shows where the gaps are (in
+   orange; tap the map to enlarge it). The line at the top says what to film next. The laptop shows the
+   same map. When it says the room looks complete, press **Finish**.
 4. Wait about a minute while the computer builds the room, then press **Drive the robot**. The page
    also shows a link for the headset.
 

@@ -46,6 +46,12 @@
       .room span { flex: 1; color: #ccc; }
       .room a, .room button { font: 600 13px system-ui, sans-serif; color: #fff; background: #3a3e45; border: 0; border-radius: 999px; padding: 7px 16px; text-decoration: none; cursor: pointer; }
       .room button.sure { background: #b3311a; }
+      .live canvas { width: 240px; height: 240px; display: block; border-radius: 12px; background: #15171a; }
+      .legend { font-size: 12px; color: #aaa; margin-top: 8px; line-height: 1.8; }
+      .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 8px; vertical-align: -1px; }
+      .legend i:first-child { margin-left: 0; }
+      .legend .f { background: #d8d3c6; } .legend .t { background: #7a7f88; } .legend .w { background: #33363d; outline: 1px solid #555; }
+      .legend .g { background: #F0561C; } .legend .p { background: #43C463; border-radius: 50%; }
       [hidden] { display: none !important; }
       @media (max-width: 620px) { .scan { grid-template-columns: 1fr; } .qr { margin: 0 auto; } }
     </style>
@@ -57,7 +63,11 @@
 
       <div class="card" id="scan">
         <div class="scan">
-          <div class="qr"><img id="qr" alt="QR code that opens the scanner on your phone" /></div>
+          <div class="qr" id="qr-box"><img id="qr" alt="QR code that opens the scanner on your phone" /></div>
+          <div class="live" id="live" hidden>
+            <canvas id="map" aria-label="Map of the room scanned so far"></canvas>
+            <div class="legend"><i class="f"></i>floor <i class="t"></i>furniture <i class="w"></i>walls <i class="g"></i>not filmed yet <i class="p"></i>phone</div>
+          </div>
           <div>
             <h2 id="scan-title">Scan this code with your phone</h2>
             <ol id="steps">
@@ -68,6 +78,7 @@
             <div id="receiving" hidden>
               <div class="count" id="count">0</div>
               <div class="msg">photos received from your phone</div>
+              <div class="msg" id="map-msg"></div>
             </div>
           </div>
         </div>

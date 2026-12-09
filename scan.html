@@ -24,6 +24,13 @@
       .flash { position: fixed; inset: 0; border: 6px solid var(--green); opacity: 0; pointer-events: none; transition: opacity 0.25s; }
       .flash.on { opacity: 0.8; transition: none; }
       .warn { color: #ffcf8a; }
+      .lens { position: fixed; top: calc(36px + env(safe-area-inset-top)); left: 0; right: 0; text-align: center; font-size: 12px; color: #ccc; text-shadow: 0 1px 2px #000; pointer-events: none; }
+      .ring { position: fixed; left: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); width: 112px; height: 112px; }
+      .map-box { position: fixed; top: calc(56px + env(safe-area-inset-top)); right: 12px; width: 150px; text-align: center; transition: width 0.2s; }
+      .map-box canvas { width: 100%; aspect-ratio: 1; display: block; border-radius: 12px; background: rgba(27, 29, 33, 0.78); }
+      .map-box.big { width: min(86vw, calc(86vh - 120px)); right: 50%; transform: translateX(50%); }
+      .map-box .note { font-size: 12px; color: #eee; margin-top: 4px; text-shadow: 0 1px 2px #000; }
+      @media (prefers-reduced-motion: reduce) { .map-box { transition: none; } }
       [hidden] { display: none !important; }
     </style>
   </head>
@@ -39,6 +46,12 @@
     </div>
     <video id="video" playsinline muted hidden></video>
     <div class="top" id="top" hidden>Walk slowly round the room · keep the phone at chest height</div>
+    <div class="lens" id="lens" hidden></div>
+    <canvas class="ring" id="ring" hidden aria-label="Directions filmed so far"></canvas>
+    <div class="map-box" id="map-box" hidden>
+      <canvas id="map" role="button" aria-label="Map of the room so far: tap to enlarge"></canvas>
+      <div class="note" id="map-note"></div>
+    </div>
     <div class="flash" id="flash"></div>
     <div class="hud" id="hud" hidden>
       <div class="count" id="count">0</div>

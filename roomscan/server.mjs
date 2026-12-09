@@ -1,5 +1,5 @@
 // The room scanner's server. It serves the built trainer and its two room pages, takes the phone's
-// photos, runs the pipeline on them one room at a time, and serves the finished rooms.
+// photos, maps each scan while it is filmed, builds the rooms one at a time, and serves the finished rooms.
 //
 //   npm run room        on this computer, plus a public https link for the phone (Cloudflare quick tunnel)
 //   npm run room:local  on this computer only (the phone camera needs https, so this is for testing)
@@ -29,12 +29,13 @@ const hex = (n) => randomBytes(n).toString('hex');
  * @param {object} o
  * @param {string} o.dist        the built trainer (npm run build)
  * @param {string} o.rooms       where rooms are kept
- * @param {string[]} o.pipeline  the command that processes a room; the room's folder is added at the end
+ * @param {string[]} [o.worker] the command for the worker that holds the 3D model (roomscan/pipeline/
+ *   worker.py): JSON lines in, {map: dir|null} to map a scan while it is filmed, {build: dir} to build a
+ *   room; JSON lines out, {ready} once the model is loaded and {built: dir, ok} after each build. One
+ *   process does both, so a map and a build never run together and the model is loaded once.
  * @param {() => string} o.publicUrl  the address the phone and the headset use
- * @param {string[]} [o.preview] the command that maps a scan while it is filmed (the room's folder is
- *   added); one runs at a time, for the newest scan still filming, and never while a room is built
  */
-export function createRoomServer({ dist, rooms, pipeline, preview = null, publicUrl, minPhotos = 20, maxPhotos = 200, maxBytes = 3e6, sessionTtlMs = 3600e3, pipelineTimeoutMs = 30 * 60e3, log = () => {} }) {
+export function createRoomServer({ dist, rooms, worker: workerCmd = null, workerLog = null, publicUrl, minPhotos = 20, maxPhotos = 200, maxBytes = 3e6, sessionTtlMs = 3600e3, pipelineTimeoutMs = 30 * 60e3, log = () => {} }) {
   dist = resolve(dist);
   rooms = resolve(rooms);
   mkdirSync(rooms, { recursive: true });
@@ -53,47 +54,75 @@ export function createRoomServer({ dist, rooms, pipeline, preview = null, public
   const sessions = new Map();
   const queue = [];
   let running = null;
-  let child = null;
-  /** the map maker: { s, proc, stopping } */
-  let mapper = null;
+  /** the worker: { proc, ready, building: session|null, mapDir, timer } ; null when there is none */
+  let worker = null;
+  let closed = false;
+  /** starts without becoming ready in a row: past 2, the worker is given up on */
+  let deadStarts = 0;
+  let gaveUp = !workerCmd;
 
-  /** the newest scan still filming gets the map maker; no one does while a room is queued or built */
-  function wantMapper() {
-    if (!preview) return;
-    const building = running || queue.length;
-    let target = null;
-    if (!building)
-      for (const s of sessions.values())
-        if (s.state === 'uploading' && !s.mapFailed && (!target || s.created > target.created)) target = s;
-    if (mapper && mapper.s !== target) stopMapper();
-    if (!mapper && target) startMapper(target);
-  }
-  function startMapper(s) {
-    const log = createWriteStream(join(s.dir, 'preview.log'), { flags: 'a' });
-    const proc = spawn(preview[0], [...preview.slice(1), s.dir], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PYTORCH_ENABLE_MPS_FALLBACK: '1' } });
-    proc.stdout.pipe(log, { end: false });
-    proc.stderr.pipe(log, { end: false });
+  function startWorker() {
+    if (gaveUp) return;
+    const proc = spawn(workerCmd[0], workerCmd.slice(1), { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PYTORCH_ENABLE_MPS_FALLBACK: '1' } });
+    const w = (worker = { proc, ready: false, building: null, mapDir: null, timer: null });
     proc.stdin.on('error', () => {});
-    const m = (mapper = { s, proc, stopping: false });
-    const gone = () => {
-      if (m.gone) return;
-      m.gone = true;
-      log.end();
-      if (!m.stopping) s.mapFailed = true;
-      if (mapper === m) mapper = null;
-      // a build waiting for the map maker to go can start now; or another scan can have it
+    if (workerLog) proc.stderr.pipe(createWriteStream(workerLog, { flags: 'a' }));
+    else proc.stderr.resume();
+    let buf = '';
+    proc.stdout.on('data', (d) => {
+      buf += d;
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        let msg;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (msg.ready) {
+          w.ready = true;
+          deadStarts = 0;
+          log('3D model loaded');
+          runNext();
+          wantMap();
+        }
+        if (msg.built && w.building && msg.built === w.building.dir) finishBuild(w.building, msg.ok ? 0 : 1);
+      }
+    });
+    const gone = (code) => {
+      if (w.gone) return;
+      w.gone = true;
+      if (worker === w) worker = null;
+      if (!w.ready && ++deadStarts >= 2) {
+        gaveUp = true;
+        log('the 3D model would not load: no maps, and rooms cannot be built');
+      }
+      if (w.building) finishBuild(w.building, code ?? -1, w.killedForTime ? 'timeout' : 'crash');
+      if (!closed) startWorker();
+      // rooms waiting for a worker that will never come
+      if (gaveUp) while (queue.length) failRoom(queue.shift(), 'the 3D model could not be loaded on this computer: see the room scanner window');
       runNext();
-      wantMapper();
+      wantMap();
     };
-    proc.on('error', gone);
+    proc.on('error', () => gone(-1));
     proc.on('exit', gone);
   }
-  function stopMapper() {
-    const m = mapper;
-    if (!m || m.stopping) return;
-    m.stopping = true;
-    m.proc.kill('SIGTERM');
-    setTimeout(() => m.gone || m.proc.kill('SIGKILL'), 3000).unref();
+  const tell = (msg) => worker?.proc.stdin.write(JSON.stringify(msg) + '\n');
+
+  /** the newest scan still filming gets mapped; none while a room is queued or built */
+  function wantMap() {
+    if (!worker?.ready || worker.building) return;
+    let target = null;
+    if (!queue.length)
+      for (const s of sessions.values())
+        if (s.state === 'uploading' && (!target || s.created > target.created)) target = s;
+    const dir = target?.dir ?? null;
+    if (worker.mapDir !== dir) {
+      worker.mapDir = dir;
+      tell({ map: dir });
+    }
   }
 
   const statusOf = (dir) => {
@@ -104,52 +133,63 @@ export function createRoomServer({ dist, rooms, pipeline, preview = null, public
     }
   };
 
+  function failRoom(s, message) {
+    s.state = 'failed';
+    writeFileSync(join(s.dir, 'status.json'), JSON.stringify({ stage: 'failed', percent: 100, message }));
+    log(`room ${s.room}: failed (${message})`);
+  }
+
   function sweep() {
     const now = Date.now();
     for (const s of sessions.values()) {
       if (now - s.touched < sessionTtlMs) continue;
       sessions.delete(s.id);
-      if (mapper?.s === s) stopMapper();
       // photos of a scan that was never finished are not kept
       if (s.state === 'waiting' || s.state === 'uploading') rmSync(s.dir, { recursive: true, force: true });
     }
   }
-  const sweeper = setInterval(sweep, Math.min(60e3, sessionTtlMs)).unref();
+  const sweeper = setInterval(() => {
+    sweep();
+    wantMap();
+  }, Math.min(60e3, sessionTtlMs)).unref();
 
   function runNext() {
-    if (running || !queue.length) return;
-    // the map maker holds the 3D model: the build waits until it has gone
-    if (mapper) return stopMapper();
+    if (!queue.length) return;
+    if (gaveUp) {
+      while (queue.length) failRoom(queue.shift(), 'the 3D model could not be loaded on this computer: see the room scanner window');
+      return;
+    }
+    if (!worker?.ready || worker.building) return;
     const s = (running = queue.shift());
     s.state = 'processing';
     log(`room ${s.room}: processing ${s.photos} photos`);
-    const out = createWriteStream(join(s.dir, 'run.log'));
-    const p = spawn(pipeline[0], [...pipeline.slice(1), s.dir], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTORCH_ENABLE_MPS_FALLBACK: '1' } });
-    child = p;
-    p.stdout.pipe(out, { end: false });
-    p.stderr.pipe(out, { end: false });
-    let tooLong = false;
-    const timer = setTimeout(() => {
-      tooLong = true;
-      p.kill('SIGKILL');
+    worker.building = s;
+    worker.mapDir = null; // the worker stops mapping to build
+    tell({ build: s.dir });
+    const w = worker;
+    w.timer = setTimeout(() => {
+      w.killedForTime = true;
+      w.proc.kill('SIGKILL');
     }, pipelineTimeoutMs);
-    timer.unref();
-    const finish = (code) => {
-      if (running !== s) return;
-      clearTimeout(timer);
-      child = null;
-      out.end();
-      const st = statusOf(s.dir);
-      s.state = st?.stage === 'done' && code === 0 ? 'done' : 'failed';
-      if (s.state === 'failed' && (tooLong || st?.stage !== 'failed'))
-        writeFileSync(join(s.dir, 'status.json'), JSON.stringify({ stage: 'failed', percent: 100, message: tooLong ? `building the room took too long (over ${Math.round(pipelineTimeoutMs / 60e3)} min) and was stopped` : `processing stopped (code ${code}); see run.log` }));
-      log(`room ${s.room}: ${s.state}${s.state === 'failed' ? ` (${statusOf(s.dir)?.message})` : ''}`);
-      running = null;
-      runNext();
-      wantMapper();
-    };
-    p.on('error', () => finish(-1));
-    p.on('exit', finish);
+    w.timer.unref();
+  }
+
+  /** a build has ended: code 0 = done; why = 'timeout' | 'crash' when the worker went with it */
+  function finishBuild(s, code, why) {
+    if (running !== s) return;
+    if (worker?.building === s) {
+      clearTimeout(worker.timer);
+      worker.building = null;
+    }
+    const st = statusOf(s.dir);
+    s.state = st?.stage === 'done' && code === 0 ? 'done' : 'failed';
+    if (s.state === 'failed' && (why || st?.stage !== 'failed'))
+      writeFileSync(join(s.dir, 'status.json'), JSON.stringify({ stage: 'failed', percent: 100,
+        message: why === 'timeout' ? `building the room took too long (over ${Math.round(pipelineTimeoutMs / 60e3)} min) and was stopped` : why === 'crash' ? 'the 3D step stopped unexpectedly; see the room scanner window' : `processing stopped (code ${code})` }));
+    log(`room ${s.room}: ${s.state}${s.state === 'failed' ? ` (${statusOf(s.dir)?.message})` : ''}`);
+    running = null;
+    runNext();
+    wantMap();
   }
 
   const send = (res, code, body, type = 'application/json') => {
@@ -232,8 +272,8 @@ export function createRoomServer({ dist, rooms, pipeline, preview = null, public
         try {
           map = JSON.parse(readFileSync(join(s.dir, 'preview.json'), 'utf8'));
         } catch {}
-        const state = !preview ? 'off' : s.mapFailed ? 'failed' : mapper?.s === s ? (map ? 'working' : 'starting') : running || queue.length ? 'paused' : s.photos ? 'starting' : 'waiting';
-        return send(res, 200, { state: s.state === 'waiting' && state !== 'off' ? 'waiting' : state, map });
+        const state = !workerCmd ? 'off' : gaveUp ? 'failed' : !s.photos ? 'waiting' : running || queue.length ? 'paused' : !worker?.ready ? 'loading' : worker.mapDir === s.dir ? (map ? 'working' : 'starting') : 'starting';
+        return send(res, 200, { state, map });
       }
       if (what === '/qr.svg' && req.method === 'GET') {
         const svg = await QRCode.toString(`${publicUrl()}/scan.html?s=${s.id}&t=${s.token}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
@@ -263,7 +303,7 @@ export function createRoomServer({ dist, rooms, pipeline, preview = null, public
           writeFileSync(join(s.dir, 'images', 'headings.tmp'), JSON.stringify(s.headings));
           renameSync(join(s.dir, 'images', 'headings.tmp'), join(s.dir, 'images', 'headings.json'));
         }
-        wantMapper();
+        wantMap();
         return send(res, 200, { photos: s.photos });
       }
       if (what === '/finish') {
@@ -305,6 +345,8 @@ export function createRoomServer({ dist, rooms, pipeline, preview = null, public
     res.end(readFileSync(full));
   }
 
+  startWorker();
+
   const server = createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer'); // the scan page's address carries the upload token
@@ -331,8 +373,8 @@ export function createRoomServer({ dist, rooms, pipeline, preview = null, public
   });
   /** stops the room being built, if any (the server is shutting down) */
   server.stopPipeline = () => {
-    child?.kill('SIGKILL');
-    mapper?.proc.kill('SIGKILL');
+    closed = true;
+    worker?.proc.kill('SIGKILL');
   };
   server.on('close', () => {
     clearInterval(sweeper);
@@ -381,7 +423,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (!existsSync(python)) console.warn(`warning: no Python at ${python}; rooms will fail to process`);
   let publicBase = `http://${lanAddress()}:${port}`;
   const server = createRoomServer({
-    dist, rooms: join(base, 'rooms'), pipeline: [python, join(here, 'pipeline', 'run.py')], preview: [python, join(here, 'pipeline', 'preview.py')], publicUrl: () => publicBase,
+    dist, rooms: join(base, 'rooms'), worker: [python, join(here, 'pipeline', 'worker.py')], workerLog: join(base, 'worker.log'), publicUrl: () => publicBase,
     log: (s) => console.log(`[room] ${s}`),
   });
   server.listen(port, async () => {

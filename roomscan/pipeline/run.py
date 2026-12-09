@@ -78,16 +78,20 @@ def infer(model, paths: list[Path], device: str) -> dict:
     return {k: np.stack(v) for k, v in res.items()}
 
 
-def reconstruct(paths: list[Path], device: str, status: Status) -> dict:
+def reconstruct(paths: list[Path], device: str, status: Status, model=None) -> dict:
+    """MapAnything on the photos, with the model given (kept by the worker) or loaded for this once."""
     import torch
 
-    status("model", "loading the 3D model")
-    model = load_model(device)
+    own = model is None
+    if own:
+        status("model", "loading the 3D model")
+        model = load_model(device)
     status("3d", f"working out the room in 3D from {len(paths)} photos (about a minute)")
     rec = infer(model, paths, device)
-    del model
-    if device == "mps":
-        torch.mps.empty_cache()
+    if own:
+        del model
+        if device == "mps":
+            torch.mps.empty_cache()
     return rec
 
 
@@ -147,7 +151,8 @@ def save_glb(path: Path, v: np.ndarray, f: np.ndarray, c: np.ndarray):
     trimesh.Trimesh(vertices=v, faces=f, vertex_colors=colors, process=False).export(path)
 
 
-def run(folder: Path, most: int, device: str, reuse: bool = False) -> None:
+def run(folder: Path, most: int, device: str, reuse: bool = False, model=None) -> bool:
+    """Build the room in folder. Returns whether it worked; status.json says how it went."""
     status = Status(folder)
     started = time.time()
     try:
@@ -160,7 +165,7 @@ def run(folder: Path, most: int, device: str, reuse: bool = False) -> None:
         if reuse and cache.exists():
             rec = dict(np.load(cache))
         else:
-            rec = reconstruct(pick, device, status)
+            rec = reconstruct(pick, device, status, model)
             if reuse:
                 np.savez(cache, **rec)
 
@@ -180,11 +185,12 @@ def run(folder: Path, most: int, device: str, reuse: bool = False) -> None:
         tmp.write_text(json.dumps(layout, allow_nan=False, indent=1))
         os.replace(tmp, folder / "layout.json")
         status("done", "your room is ready", notes=layout["notes"])
+        return True
     except Exception as e:  # noqa: BLE001 - every failure is reported to the page
         traceback.print_exc()
         msg = str(e) if isinstance(e, ValueError) else f"processing failed ({type(e).__name__}: {e})"
         status("failed", msg, percent=100)
-        sys.exit(1)
+        return False
 
 
 if __name__ == "__main__":
@@ -195,4 +201,4 @@ if __name__ == "__main__":
     ap.add_argument("--reuse", action="store_true", help="keep the 3D result in recon.npz and use it next time (for working on the steps after it)")
     a = ap.parse_args()
     os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
-    run(a.folder, a.max, a.device, a.reuse)
+    sys.exit(0 if run(a.folder, a.max, a.device, a.reuse) else 1)

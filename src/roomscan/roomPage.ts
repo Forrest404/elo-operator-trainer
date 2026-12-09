@@ -3,6 +3,9 @@
  * in, the room being built, then a link to drive in it. Talks to roomscan/server.mjs.
  */
 
+import { COMPLETE } from './coverage';
+import { drawMap, paintMap, type ScanMap } from './mapView';
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const show = (id: 'scan' | 'work' | 'ready' | 'failed') => {
   for (const k of ['scan', 'work', 'ready', 'failed']) $(k).hidden = k !== id;
@@ -29,12 +32,46 @@ let session: { id: string; scanUrl: string } | null = null;
 let publicBase = location.origin;
 let timer = 0;
 
+/** the map of the scan so far, drawn large while the photos come in */
+let map: ScanMap | null = null;
+let mapTimer = 0;
+let mapFor: string | null = null;
+async function pollMap(id: string) {
+  clearTimeout(mapTimer);
+  if (session?.id !== id) return;
+  try {
+    const got = (await (await fetch(`api/session/${id}/preview`)).json()) as { state: string; map: ScanMap | null };
+    if (got.map && got.map.made !== map?.made) {
+      map = got.map;
+      $('qr-box').hidden = true;
+      $('live').hidden = false;
+      drawMap($<HTMLCanvasElement>('map'), map, paintMap(map), null, null);
+    }
+    $('map-msg').textContent = map
+      ? `${Math.round(map.coverage * 100)}% of the floor filmed${map.coverage >= COMPLETE ? ': looks complete' : ': orange patches are not filmed yet'}`
+      : got.state === 'paused'
+        ? 'The map is paused while another room is built.'
+        : got.state === 'failed'
+          ? 'No map this time (the scan still works).'
+          : got.state === 'off'
+            ? ''
+            : 'The map of the room appears after the first few photos.';
+  } catch {}
+  mapTimer = window.setTimeout(() => pollMap(id), 3000);
+}
+
 async function start() {
   clearTimeout(timer);
   show('scan');
   $('steps').hidden = false;
   $('receiving').hidden = true;
   $('scan-title').textContent = 'Scan this code with your phone';
+  map = null;
+  mapFor = null;
+  clearTimeout(mapTimer);
+  $('qr-box').hidden = false;
+  $('live').hidden = true;
+  $('map-msg').textContent = '';
   try {
     const info = await (await fetch('api/info')).json();
     publicBase = info.public || location.origin;
@@ -69,12 +106,17 @@ async function poll() {
   if (s.state === 'waiting' || s.state === 'uploading') {
     show('scan');
     if (s.state === 'uploading') {
+      if (mapFor !== session.id) {
+        mapFor = session.id;
+        pollMap(session.id);
+      }
       $('steps').hidden = true;
       $('receiving').hidden = false;
       $('scan-title').textContent = 'Walk slowly round the room';
       $('count').textContent = String(s.photos);
     }
   } else if (s.state === 'queued' || s.state === 'processing') {
+    clearTimeout(mapTimer);
     show('work');
     const stage = s.status?.stage ?? 'queued';
     const at = Math.max(0, STAGES.findIndex(([k]) => k === stage));

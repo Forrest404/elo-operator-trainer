@@ -1,11 +1,8 @@
 """A map of the room so far, made while the phone is still filming.
 
-    python preview.py <room folder> [--device mps]
-
-Loads the 3D model once and keeps it. Whenever enough new photos have come in, it works out the room
-from a few of them and writes preview.json: a top-down map (floor seen, things standing, walls, gaps
-not filmed yet) and where the phone has been. It stops when killed, or when its stdin closes (the server
-that started it has gone).
+The worker (worker.py) holds the 3D model and calls map_once whenever enough new photos have come in: it
+works out the room from some of them and writes preview.json, a top-down map (floor seen, things
+standing, walls, gaps not filmed yet) and where the phone has been.
 """
 from __future__ import annotations
 
@@ -13,10 +10,7 @@ import argparse
 import json
 import math
 import os
-import sys
-import threading
 import time
-import traceback
 from pathlib import Path
 
 import numpy as np
@@ -208,41 +202,32 @@ def write_json(path: Path, obj: dict) -> None:
     os.replace(tmp, path)
 
 
-def watch(folder: Path, device: str) -> None:
+def map_once(model, folder: Path, device: str) -> int:
+    """One map of the scan in folder, from the photos so far. Returns how many photos there were."""
     import run as RUN
 
-    # the server that started us has gone: stop too
-    threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
+    photos = sorted((folder / "images").glob("*.jp*g"))
+    total = len(photos)
+    heads = headings_for(folder, [p.name for p in photos], both=True)
+    pick = pick_preview(photos, headings=heads)
     t = time.time()
-    model = RUN.load_model(device)
-    print(f"model loaded in {time.time() - t:.0f} s", flush=True)
-    last = 0
-    while True:
-        photos = sorted((folder / "images").glob("*.jp*g"))
-        if not due(len(photos), last):
-            time.sleep(0.5)
-            continue
-        total = len(photos)
-        heads = headings_for(folder, [p.name for p in photos], both=True)
-        pick = pick_preview(photos, headings=heads)
-        t = time.time()
-        try:
-            rec = RUN.infer(model, pick, device)
-            pts = RUN.confident_points(rec, keep=0.9, most=400_000)
-            pose = rec["pose"]
-            m = make_map(pts, pose[:, :3, 3], pose[:, :3, 1], pose[:, :3, 2], headings_for(folder, [p.name for p in pick]))
-            m.update(made=int(time.time() * 1000), photosUsed=len(pick), photosTotal=total, seconds=round(time.time() - t, 1))
-            write_json(folder / "preview.json", m)
-            print(f"map from {len(pick)} of {total} photos in {time.time() - t:.1f} s, coverage {m['coverage']}", flush=True)
-        except Exception:  # noqa: BLE001 - a bad map is skipped; the next photos may fix it
-            traceback.print_exc()
-        last = total
+    rec = RUN.infer(model, pick, device)
+    pts = RUN.confident_points(rec, keep=0.9, most=400_000)
+    pose = rec["pose"]
+    m = make_map(pts, pose[:, :3, 3], pose[:, :3, 1], pose[:, :3, 2], headings_for(folder, [p.name for p in pick]))
+    m.update(made=int(time.time() * 1000), photosUsed=len(pick), photosTotal=total, seconds=round(time.time() - t, 1))
+    write_json(folder / "preview.json", m)
+    print(f"map from {len(pick)} of {total} photos in {time.time() - t:.1f} s, coverage {m['coverage']}", flush=True)
+    return total
 
 
 if __name__ == "__main__":
+    # one map of a room folder, for trying things out: python preview.py <room folder>
+    import run as RUN
+
     ap = argparse.ArgumentParser()
     ap.add_argument("folder", type=Path)
     ap.add_argument("--device", default="mps")
     a = ap.parse_args()
     os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
-    watch(a.folder, a.device)
+    map_once(RUN.load_model(a.device), a.folder, a.device)

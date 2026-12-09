@@ -47,6 +47,11 @@ EDGE_WALL = 1.2
 #: kitchen the 3D step's own scale came out about 20% small and this put it within 8%.
 PHONE_HEIGHT = 1.3
 PHONE_RANGE = (1.15, 1.5)
+#: a filmed ceiling is a better ruler than the phone (people hold phones anywhere from knee to head
+#: height; ceilings are 2.3-2.7 m): a ceiling the scan puts in CEILING_RANGE is left as it is, one
+#: outside it sets the scale from CEILING_HEIGHT.
+CEILING_HEIGHT = 2.45
+CEILING_RANGE = (2.2, 3.2)
 
 
 # --------------------------------------------------------------------------- planes, floor, up
@@ -91,29 +96,74 @@ def ransac_planes(pts: np.ndarray, count: int = 8, thresh: float = 0.02, iters: 
     return planes
 
 
-def find_floor(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray) -> tuple[np.ndarray, float]:
+def oriented_planes(pts: np.ndarray, cams: np.ndarray) -> list:
+    """The scan's large planes, each turned to face the cameras: (n, d, size, side), where side is each
+    camera's distance in front of the plane."""
+    out = []
+    for n, d, size in ransac_planes(pts):
+        side = cams @ n - d
+        if np.median(side) < 0:
+            n, d, side = -n, -d, -side
+        out.append((n, d, size, side))
+    return out
+
+
+def find_ceiling(planes: list, up: np.ndarray):
+    """The ceiling: the largest plane above (nearly) every camera, facing down. (n, d) or None."""
+    best = None
+    for n, d, size, side in planes:
+        if n @ up < -0.8 and (side > 0.2).mean() >= 0.95 and (best is None or size > best[2]):
+            best = (n, d, size)
+    return None if best is None else best[:2]
+
+
+def lowest_layer(h: np.ndarray, cam_h: np.ndarray) -> float | None:
+    """Height of the floor along up when no plane caught it (a floor under a bed, bags and clothes):
+    where the room's points start, coming up from below. Walls give every height about the same
+    number of points, so a floor seen only in patches makes no peak; but below the floor there are
+    only a few stray points. The floor is the first 5 cm band with at least half the points of a
+    typical band below the cameras."""
+    below = h[h < np.median(cam_h) - 0.6]
+    if len(below) < 2000:
+        return None
+    hist, edges = np.histogram(below, bins=np.arange(below.min(), below.max() + 0.05, 0.05))
+    if len(hist) < 3:
+        return None
+    first = np.flatnonzero(hist >= 0.5 * np.median(hist))
+    return None if not len(first) else float((edges[first[0]] + edges[first[0] + 1]) / 2)
+
+
+def find_floor(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, planes: list | None = None) -> tuple[np.ndarray, float]:
     """The floor plane: a large plane that every camera is above, roughly facing the way the phone's
     top pointed (a phone held to film a room is never upside down). Of the planes that fit, the one
     furthest below the cameras (a table top is also below them, but closer).
+
+    A floor mostly hidden under clutter makes no plane. Then up comes from the ceiling, if one was
+    filmed (or else from how the phone was held), and the floor is the lowest clear layer of points.
+    The same check catches a plane that is really a bed or a table with floor seen below it.
 
     pts: (N,3) scan points; cams: (M,3) camera centres; cam_down: (M,3) each camera's image-down
     direction. Returns (up, floor offset) with the floor being up.x = offset.
     """
     hint = -cam_down.mean(axis=0)
     hint /= np.linalg.norm(hint)
+    planes = oriented_planes(pts, cams) if planes is None else planes
     best = None
-    for n, d, size in ransac_planes(pts):
-        side = cams @ n - d
-        if np.median(side) < 0:  # face the plane towards the cameras
-            n, d, side = -n, -d, -side
+    for n, d, size, side in planes:
         if (side > 0.2).mean() < 0.95 or n @ hint < 0.5:
             continue
         height = float(np.median(side))
         if best is None or height > best[2] + 0.15 or (abs(height - best[2]) <= 0.15 and size > best[3]):
             best = (n, d, height, size)
-    if best is None:
+    ceiling = find_ceiling(planes, hint)
+    up = best[0] if best is not None else -ceiling[0] if ceiling is not None else hint
+    # a plane with much of the scan well below it is a bed or a table, not the floor
+    if best is not None and ((pts @ best[0] - best[1]) < -0.15).mean() < 0.03:
+        return best[0], best[1]
+    layer = lowest_layer(pts @ up, cams @ up)
+    if layer is None:
         raise ValueError("no floor found: film more of the floor")
-    return best[0], best[1]
+    return up, layer
 
 
 def rotation_to_y(up: np.ndarray) -> np.ndarray:
@@ -136,6 +186,10 @@ class Leveling:
     scale: float
     scale_guessed: bool
     phone_height: float
+    #: what set the scale: "scan" (left as the 3D step had it), "ceiling" or "phone"
+    scale_from: str = "scan"
+    #: ceiling height (m) when one was filmed
+    ceiling: float | None = None
 
     def apply(self, p: np.ndarray) -> np.ndarray:
         return self.scale * (p @ self.R.T) + self.t
@@ -148,17 +202,27 @@ class Leveling:
 
 
 def level_room(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray) -> Leveling:
-    """Find the floor, turn the scan so up is +Y with the floor at 0, and check the scale: a phone
-    filming a room at chest height is held 1.15-1.5 m up. Outside that, the scale is guessed from PHONE_HEIGHT."""
-    up, d = find_floor(pts, cams, cam_down)
+    """Find the floor, turn the scan so up is +Y with the floor at 0, and check the scale. A filmed
+    ceiling should be 2.2-3.2 m up, else the scale is set from CEILING_HEIGHT. With no ceiling, a phone
+    filming a room at chest height is held 1.15-1.5 m up, else the scale is set from PHONE_HEIGHT."""
+    planes = oriented_planes(pts, cams)
+    up, d = find_floor(pts, cams, cam_down, planes)
     R = rotation_to_y(up)
     heights = cams @ up - d
     h = float(np.median(heights))
-    guessed = not (PHONE_RANGE[0] <= h <= PHONE_RANGE[1])
-    s = PHONE_HEIGHT / h if guessed else 1.0
+    ceiling = find_ceiling(planes, up)
+    c = float(-ceiling[1] - d) if ceiling is not None else None
+    if c is not None and c > 1.5:
+        ok = CEILING_RANGE[0] <= c <= CEILING_RANGE[1]
+        s, source = (1.0, "scan") if ok else (CEILING_HEIGHT / c, "ceiling")
+    else:
+        c = None
+        ok = PHONE_RANGE[0] <= h <= PHONE_RANGE[1]
+        s, source = (1.0, "scan") if ok else (PHONE_HEIGHT / h, "phone")
     # floor points sit at up.x = d, which R takes to y = d; shift that to 0
     t = np.array([0.0, -s * d, 0.0])
-    return Leveling(R=R, t=t, scale=s, scale_guessed=guessed, phone_height=h * s)
+    return Leveling(R=R, t=t, scale=s, scale_guessed=source != "scan", phone_height=h * s,
+                    scale_from=source, ceiling=None if c is None else c * s)
 
 
 def wall_direction(pts: np.ndarray, sample: int = 60000, seed: int = 0) -> float:
