@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 import * as THREE from 'three';
 import { loadGlb } from './helpers/assets';
 import { basePose } from './helpers/eloWorld';
-import { readSceneMeta } from '../src/physics/sceneMeta';
+import { readSceneMeta, type ShapeDef } from '../src/physics/sceneMeta';
 import { buildWorldXml } from '../src/physics/mujoco/buildWorldXml';
 import { MjWorld } from '../src/physics/mujoco/MjWorld';
 import { mjProps } from '../src/physics/mujoco/mjProps';
@@ -127,6 +127,55 @@ describe('a scanned room', () => {
       expect(p.body.translation().y, p.label).toBeGreaterThan(want - 0.02);
       expect(p.body.translation().y, p.label).toBeLessThan(want + 0.25);
     }
+  });
+
+  it('the claw grips one of its items, lifts it and carries it', async () => {
+    const make = async (stand?: ShapeDef) => {
+      const room = buildRoom(parseLayout(copy()), kitchen);
+      const meta = readSceneMeta(room.root);
+      if (stand) meta.statics.push(stand);
+      const robot = new MjRobot(robotModel.clone(true));
+      const w = await MjWorld.create(buildWorldXml(meta, robot.buildXml(meta.spawn)));
+      worlds.push(w);
+      robot.attach(w);
+      return { w, robot, props: mjProps(w, meta, room.root, new THREE.Group()) };
+    };
+    const run = (w: MjWorld, robot: MjRobot, seconds: number, grip = 0) => {
+      const cmd = { ...zeroCommand(), gripR: grip };
+      for (let i = 0; i < Math.round(seconds / w.timestep); i++) {
+        robot.grip = { L: 0, R: grip };
+        robot.preStep(cmd, w.timestep);
+        w.step();
+        robot.postStep();
+      }
+    };
+    // where the open claw is, and how high the can's centre sits above what it stands on
+    const probe = await make();
+    run(probe.w, probe.robot, 0.3);
+    const tcp = probe.robot.tcp('R');
+    const pc = probe.props.find((p) => p.label === 'Soda can')!;
+    pc.body.setTranslation({ x: 2.5, y: 0.3, z: 2.0 }, true);
+    pc.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    run(probe.w, probe.robot, 1.0);
+    const h = pc.body.translation().y;
+    // the can on a small stand, between the open claw's pads
+    const stand: ShapeDef = { kind: 'box', hx: 0.12, hy: 0.02, hz: 0.12, r: 0, hh: 0, volume: 1, pos: new THREE.Vector3(tcp.x, tcp.y - h - 0.02, tcp.z - 0.02), quat: new THREE.Quaternion(), friction: 0.5, restitution: 0, name: 'stand' };
+    const { w, robot, props } = await make(stand);
+    const can = props.find((p) => p.label === 'Soda can')!;
+    run(w, robot, 0.3);
+    can.body.setTranslation({ x: tcp.x, y: tcp.y + 0.002, z: tcp.z }, true);
+    can.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    run(w, robot, 1.0);
+    run(w, robot, 1.0, 1);
+    const wr = robot.wristInCarriage('R');
+    robot.targets.wristPos.R = wr.pos.clone().add(new THREE.Vector3(0, 0.12, 0));
+    robot.targets.wristQuat.R = wr.quat.clone();
+    run(w, robot, 2.5, 1);
+    robot.targets.wristPos.R = robot.targets.wristPos.R.clone().add(new THREE.Vector3(-0.08, 0, 0.08));
+    run(w, robot, 2.5, 1);
+    const t = can.body.translation();
+    expect(robot.tcp('R').distanceTo(new THREE.Vector3(t.x, t.y, t.z))).toBeLessThan(0.05);
+    expect(t.y).toBeGreaterThan(tcp.y + 0.08); // lifted off the stand
   });
 
   it('counts trash dropped in the bin', async () => {
