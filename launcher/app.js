@@ -2,36 +2,35 @@
 'use strict';
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const cards = [...document.querySelectorAll('.card[data-mode]')].filter((c) => c.dataset.mode !== 'web');
+const cards = [...document.querySelectorAll('.way[data-mode]')].filter((c) => c.dataset.mode !== 'web');
 const labels = new Map(cards.map((c) => [c, $('.go', c).textContent]));
 const BUSY = ['starting', 'waiting'];
 
 const HEADSET = {
-  connected: ['good', 'Headset connected'],
-  unauthorized: ['warn', 'Headset: allow USB'],
-  none: ['', 'No headset on cable'],
-  'no-adb': ['', 'adb not installed'],
+  connected: ['good', 'Headset: connected'],
+  unauthorized: ['warn', 'Headset: allow USB debugging'],
+  none: ['', 'Headset: not on a cable'],
+  'no-adb': ['', 'Headset: adb not installed'],
 };
 const MOTOR = {
-  ready: ['good', 'Trigger motor ready'],
-  'no-board': ['warn', 'Motor board unplugged'],
-  idle: ['', 'Trigger motor idle'],
-  absent: ['', 'No trigger motor'],
+  ready: ['good', 'Trigger motor: ready'],
+  'no-board': ['warn', 'Trigger motor: board unplugged'],
+  idle: ['', 'Trigger motor: idle'],
+  absent: ['', 'Trigger motor: none'],
 };
 
 function chip(id, [tone, text]) {
   const el = $(id);
-  el.className = `chip ${tone}`;
-  const span = $('span', el);
-  if (span.textContent !== text) span.textContent = text; // only speak up when it changes
+  el.className = tone;
+  if (el.textContent !== text) el.textContent = text; // only speak up when it changes
 }
 
 const AGAIN = { cable: 'Open in headset again', computer: 'Open again' };
 
 function render(s) {
   $('#offline').hidden = true;
-  chip('#chip-headset', HEADSET[s.headset] ?? HEADSET.none);
-  chip('#chip-motor', MOTOR[s.motor] ?? MOTOR.absent);
+  chip('#st-headset', HEADSET[s.headset] ?? HEADSET.none);
+  chip('#st-motor', MOTOR[s.motor] ?? MOTOR.absent);
 
   for (const card of cards) {
     const mode = card.dataset.mode;
@@ -63,8 +62,8 @@ function render(s) {
 
 function offline() {
   $('#offline').hidden = false;
-  chip('#chip-headset', ['', 'Headset']);
-  chip('#chip-motor', ['', 'Trigger motor']);
+  chip('#st-headset', ['', 'Headset: unknown']);
+  chip('#st-motor', ['', 'Trigger motor: unknown']);
   for (const card of cards) {
     $('.go', card).disabled = true;
     $('.stop', card).hidden = true;
@@ -123,23 +122,20 @@ async function poll() {
 // other three buttons lead to their setup steps in the README.
 const REPO = 'https://github.com/Forrest404/elo-operator-trainer';
 const SETUP = {
-  cable: ['Set up the cable', `${REPO}#with-a-usb-cable-one-command`],
-  wifi: ['Set up Wi-Fi', `${REPO}#over-wi-fi-no-cable`],
-  computer: ['Install it', `${REPO}#2-run-it-on-your-own-laptop`],
+  cable: ['How to set it up', `${REPO}#with-a-usb-cable-one-command`],
+  wifi: ['How to set it up', `${REPO}#over-wi-fi-no-cable`],
+  computer: ['How to install it', `${REPO}#2-run-it-on-your-own-laptop`],
 };
 function hosted() {
   document.body.classList.add('hosted');
-  $('.chips').hidden = true;
+  $('#status').hidden = true;
   const start = $('.actions .primary');
   start.textContent = 'Open the trainer';
-  start.href = $('.card[data-mode="web"] a.btn').href;
-  $('#launch-sub').textContent = 'Open it in the web now. For a headset and the trigger motor, run it from your own computer.';
-  const note = $('#offline');
-  note.textContent = 'The first three run from the project on your own computer: install it once from GitHub, then run npm start in its folder.';
-  note.hidden = false;
+  start.href = $('.way[data-mode="web"] a.btn').href;
+  $('#run-sub').textContent = 'The first three run from the project on your own computer: install it once from GitHub, then run npm start in its folder. The last needs nothing.';
   for (const card of cards) {
     const [label, href] = SETUP[card.dataset.mode];
-    const link = Object.assign(document.createElement('a'), { className: 'btn secondary go', href, target: '_blank', rel: 'noopener', textContent: label });
+    const link = Object.assign(document.createElement('a'), { className: 'btn go', href, target: '_blank', rel: 'noopener', textContent: label });
     if (card.dataset.mode === 'cable') link.className = 'btn primary go';
     $('.go', card).replaceWith(link);
     $('.stop', card).remove();
