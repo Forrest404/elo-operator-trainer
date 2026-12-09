@@ -163,7 +163,7 @@ export function buildRoom(layout: RoomLayout, kitchen: THREE.Object3D): ScannedR
   return { root, centre, half };
 }
 
-/** Make the scan's mesh draw like the photos it came from: unlit, its vertex colours as they were. */
+/** Make the scan's mesh draw like the photos it came from: unlit, its photo textures or vertex colours as they were. */
 export function showScan(scan: THREE.Object3D) {
   scan.traverse((o) => {
     const m = o as THREE.Mesh;
@@ -179,7 +179,10 @@ export function showScan(scan: THREE.Object3D) {
       }
       m.geometry.setAttribute('color', new THREE.BufferAttribute(out, 3));
     }
-    m.material = new THREE.MeshBasicMaterial({ vertexColors: !!col, side: THREE.DoubleSide, toneMapped: false });
+    // a part painted from a photo keeps the photo (the GLB marks it sRGB)
+    const map = (m.material as THREE.MeshStandardMaterial).map ?? null;
+    if (map) map.anisotropy = 8;
+    m.material = new THREE.MeshBasicMaterial({ map, vertexColors: !map && !!col, side: THREE.DoubleSide, toneMapped: false });
     m.castShadow = false;
     m.receiveShadow = false;
   });

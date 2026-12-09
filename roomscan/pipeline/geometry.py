@@ -58,6 +58,8 @@ HIDDEN_FLOOR = 0.12
 #: the floor is one flat plane: anything standing lower than this on it (scan noise, a cable, a
 #: rug's edge, a skirting board) is floor the robot drives over, never a box
 BUMP = 0.2
+#: the bin's footprint, as a circle round its middle (the kitchen's bin is 0.33 m square)
+BIN_RADIUS = 0.22
 
 
 # --------------------------------------------------------------------------- planes, floor, up
@@ -354,6 +356,51 @@ def free_floor(cols: Columns) -> np.ndarray:
     return inside & ~standing
 
 
+def room_plan(cols: Columns) -> np.ndarray:
+    """The room's floor plan: the cells inside its walls (furniture included, the walls and tall
+    cupboards not), with no holes and no ragged edges. Its outline is where the solid walls go, so
+    the room you see is closed even where the scan missed a piece of wall."""
+    standing = cols.base_top > 0
+    seen = ndimage.binary_closing(cols.floor_seen, structure=np.ones((5, 5)))
+    inside = ndimage.binary_fill_holes(seen | standing)
+    low = inside & (cols.base_top <= TALL)
+    low = ndimage.binary_opening(low, structure=np.ones((3, 3)))
+    lab, n = ndimage.label(low)
+    if n == 0:
+        return low
+    sizes = np.bincount(lab.ravel())
+    sizes[0] = 0
+    plan = lab == sizes.argmax()
+    return ndimage.binary_fill_holes(ndimage.binary_closing(plan, structure=np.ones((3, 3))))
+
+
+def wall_runs(plan: np.ndarray, g: Grid) -> list[tuple[float, float, float, float, float, float]]:
+    """The plan's outline as straight wall pieces (x0, z0, x1, z1, nx, nz): from one end to the
+    other along the cell edges, with (nx, nz) the way into the room."""
+    out = []
+    pad = np.pad(plan, 1)
+    sides = [  # cells whose neighbour that way is outside, where the wall is, and its normal
+        (plan & ~pad[:-2, 1:-1], 0, (1.0, 0.0)),
+        (plan & ~pad[2:, 1:-1], 1, (-1.0, 0.0)),
+        (plan & ~pad[1:-1, :-2], 0, (0.0, 1.0)),
+        (plan & ~pad[1:-1, 2:], 1, (0.0, -1.0)),
+    ]
+    for m, far, (nx, nz) in sides:
+        along_z = nx != 0
+        lines = m if along_z else m.T
+        for a in range(lines.shape[0]):
+            row = lines[a].astype(np.int8)
+            edges = np.flatnonzero(np.diff(np.r_[0, row, 0]))
+            for b0, b1 in zip(edges[::2], edges[1::2]):
+                if along_z:
+                    x = g.x0 + (a + far) * CELL
+                    out.append((x, g.z0 + b0 * CELL, x, g.z0 + b1 * CELL, nx, nz))
+                else:
+                    z = g.z0 + (a + far) * CELL
+                    out.append((g.x0 + b0 * CELL, z, g.x0 + b1 * CELL, z, nx, nz))
+    return out
+
+
 def merge_rects(mask: np.ndarray) -> list[tuple[int, int, int, int]]:
     """Cover the True cells of a 2D mask with rectangles (i0, k0, i1, k1), end exclusive, taking the
     largest rectangle left each time, so ragged outlines give a few big boxes and some small ones
@@ -524,6 +571,8 @@ def place(cols: Columns, free: np.ndarray, robot_radius: float, reach: tuple[flo
     near_stand = ndimage.distance_transform_edt(~stand) * CELL <= arm_reach
     top = cols.base_top if tops is None else tops
     surf = (top >= reach[0]) & (top <= reach[1]) & ~free
+    # only where the scan's own surface is at the box's height: nothing floats or sinks in
+    surf &= np.abs(cols.base_top - top) < 0.06  # within TOP_SNAP: the mesh is flattened to the box there
     surf = ndimage.binary_erosion(surf, iterations=2)  # 8 cm from every edge
     ok = surf & near_stand
     ii, kk = np.nonzero(ok)
@@ -538,17 +587,7 @@ def place(cols: Columns, free: np.ndarray, robot_radius: float, reach: tuple[flo
         facing = (0.0, -1.0)
     surface = _spread(np.c_[xs, top[ii, kk], zs], n_surface, 0.15, rng)
 
-    # the bin: on the floor 0.7-1.6 m from the start, with room round it
-    bi, bk = np.nonzero(clear >= 0.3)
-    bx, bz = g.centre(bi, bk)
-    db = np.hypot(bx - sx, bz - sz)
-    pick = (db > 0.7) & (db < 1.6)
-    if not pick.any():
-        pick = db > 0.5
-    if not pick.any():
-        raise ValueError("no room for the bin")
-    j = rng.choice(np.flatnonzero(pick))
-    bin_xz = (float(bx[j]), float(bz[j]))
+    bin_xz = _bin_spot(g, free, clear, (si, sk), robot_radius, arm_reach)
 
     # a few things on the floor, away from the start and the bin
     fi, fk = np.nonzero(clear >= 0.2)
@@ -557,6 +596,47 @@ def place(cols: Columns, free: np.ndarray, robot_radius: float, reach: tuple[flo
     floor_pts = np.c_[fx2[away], np.zeros(away.sum()), fz2[away]]
     floor = _spread(floor_pts, n_floor, 0.4, rng)
     return Spots(spawn=(float(sx), float(sz)), facing=facing, bin=bin_xz, surface=surface, floor=floor)
+
+
+def _bin_spot(g: Grid, free: np.ndarray, clear: np.ndarray, start: tuple[int, int], robot_radius: float,
+              arm_reach: float) -> tuple[float, float]:
+    """The bin: out of the way. Of the spots it fits, the one that leaves the robot the most floor
+    it can still drive to (so never across a way through), then the one closest against a wall or
+    furniture, then the one nearest 1.2 m from the start (at least 0.7 m) and within the claw's reach of floor the robot can get to."""
+    can = clear >= robot_radius + 0.03
+    lab, _ = ndimage.label(can)
+    reach = lab == lab[start]
+    total = reach.sum()
+    xs, zs = g.centre(*np.indices(free.shape))
+    sx, sz = g.centre(*start)
+    d0 = np.hypot(xs - sx, zs - sz)
+    ok = (clear >= BIN_RADIUS + 0.02) & (d0 > 0.7)
+    if not ok.any():
+        ok = (clear >= BIN_RADIUS + 0.02) & (d0 > 0.5)
+    if not ok.any():
+        raise ValueError("no room for the bin")
+    cand = np.argwhere(ok)
+    # nearest the walls first, a few hundred at most
+    cand = cand[np.argsort(clear[ok], kind="stable")][:400]
+    blocked_r = BIN_RADIUS + robot_radius
+    best, best_key = None, None
+    for i, k in cand:
+        bx, bz = g.centre(i, k)
+        d = np.hypot(xs - bx, zs - bz)
+        left = reach & (d > blocked_r)
+        if not left[start]:
+            continue
+        lab2, _ = ndimage.label(left)
+        kept = lab2 == lab2[start]
+        # the robot must get close enough to drop things in
+        if not (kept & (d <= blocked_r + 0.25)).any() or (d[kept].min() > BIN_RADIUS + arm_reach):
+            continue
+        key = (round((total - kept.sum()) / total, 2), round(float(clear[i, k]), 2), abs(float(d0[i, k]) - 1.2))
+        if best_key is None or key < best_key:
+            best, best_key = (float(bx), float(bz)), key
+    if best is None:
+        raise ValueError("no room for the bin out of the robot's way")
+    return best
 
 
 def _spread(cands: np.ndarray, n: int, gap: float, rng) -> list[tuple[float, float, float]]:

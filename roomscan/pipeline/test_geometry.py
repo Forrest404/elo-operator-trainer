@@ -204,7 +204,7 @@ def test_place_puts_the_robot_in_the_open_facing_a_surface(room):
         on_table = 1.57 < x < 2.43 and 2.07 < z < 2.73 and abs(y - 0.75) < 0.04
         assert on_worktop or on_table
     bx, bz = s.bin
-    assert 0.7 <= np.hypot(bx - sx, bz - sz) <= 1.6
+    assert 0.7 <= np.hypot(bx - sx, bz - sz)
     assert free[cols.grid.cell_of(bx, bz)]
     for x, y, z in s.floor:
         assert y == 0 and free[cols.grid.cell_of(x, z)]
@@ -293,3 +293,87 @@ def test_a_narrow_room_still_gets_a_start():
     free = G.free_floor(cols)
     s = G.place(cols, free, robot_radius=0.3, reach=(0.35, 1.05), arm_reach=0.6)
     assert 0.25 < s.spawn[0] < 0.55
+
+
+def strip_room(seed=8, width=1.0):
+    """A strip of floor `width` wide and 4 m long beside a bed that fills the rest of the room."""
+    rng = np.random.default_rng(seed)
+    parts = [
+        surface(rng, [0, 0, 0], [width, 0, 4], 20000),
+        surface(rng, [0, 0, 0], [0, 2.4, 4], 15000),
+        surface(rng, [width, 0.6, 0], [2.8, 0.6, 4], 20000),
+        surface(rng, [2.8, 0, 0], [2.8, 2.4, 4], 15000),
+        surface(rng, [0, 0, 0], [2.8, 2.4, 0], 8000),
+        surface(rng, [0, 0, 4], [2.8, 2.4, 4], 8000),
+    ]
+    return G.columns(np.concatenate(parts))
+
+
+def robot_room_left(cols, free, spots, robot_radius=0.3):
+    """The share of the floor the robot could drive to that it still can with the bin in place."""
+    g = cols.grid
+    clear = ndimage.distance_transform_edt(free) * G.CELL
+    can = clear >= robot_radius + 0.03
+    xs, zs = g.centre(*np.indices(free.shape))
+    can_bin = can & (np.hypot(xs - spots.bin[0], zs - spots.bin[1]) > G.BIN_RADIUS + robot_radius)
+    lab, _ = ndimage.label(can)
+    lab_b, _ = ndimage.label(can_bin)
+    si, sk = g.cell_of(*spots.spawn)
+    return (lab_b == lab_b[si, sk]).sum() / (lab == lab[si, sk]).sum()
+
+
+@pytest.mark.parametrize("width", [1.0, 1.4])
+def test_the_bin_never_blocks_the_way(width):
+    cols = strip_room(width=width)
+    free = G.free_floor(cols)
+    s = G.place(cols, free, robot_radius=0.3, reach=(0.35, 1.05), arm_reach=0.6)
+    assert robot_room_left(cols, free, s) > 0.85
+
+
+def test_the_bin_stands_against_a_wall_out_of_the_way(room):
+    pts, _, _ = room
+    cols = G.columns(pts)
+    free = G.free_floor(cols)
+    s = G.place(cols, free, robot_radius=0.3, reach=(0.35, 1.05), arm_reach=0.6)
+    clear = ndimage.distance_transform_edt(free) * G.CELL
+    assert clear[cols.grid.cell_of(*s.bin)] <= G.BIN_RADIUS + 0.12
+    assert robot_room_left(cols, free, s) > 0.9
+
+
+def test_things_are_only_put_where_the_surface_really_is(room):
+    """A box's top is one height for its whole piece of furniture; a spot goes only where the
+    scan's own surface is at that height, so nothing ends up floating or sunk in."""
+    pts, _, _ = room
+    cols = G.columns(pts)
+    free = G.free_floor(cols)
+    tops = G.box_tops(cols, G.boxes_for_physics(cols, free))
+    s = G.place(cols, free, robot_radius=0.3, reach=(0.35, 1.05), arm_reach=0.6, tops=tops)
+    for x, y, z in s.surface:
+        i, k = cols.grid.cell_of(x, z)
+        assert abs(cols.base_top[i, k] - y) < 0.06
+        assert abs(tops[i, k] - y) < 1e-9
+
+
+def outline_length(runs):
+    return sum(np.hypot(x1 - x0, z1 - z0) for x0, z0, x1, z1, _, _ in runs)
+
+
+@pytest.mark.parametrize("gap", [False, True])
+def test_the_room_has_solid_walls_all_round_even_where_the_scan_missed_one(gap):
+    pts, _, _ = made_up_room()
+    if gap:  # a 1 m piece of the far wall never filmed
+        pts = pts[~((np.abs(pts[:, 2] - 3.5) < 0.05) & (np.abs(pts[:, 0] - 2.0) < 0.5))]
+    cols = G.columns(pts)
+    plan = G.room_plan(cols)
+    runs = G.wall_runs(plan, cols.grid)
+    assert outline_length(runs) == pytest.approx(2 * (4 + 3.5), abs=0.8)
+    # closed: every wall end meets another wall's end
+    ends = np.array([e for x0, z0, x1, z1, _, _ in runs for e in ((x0, z0), (x1, z1))])
+    for e in ends:
+        assert (np.hypot(*(ends - e).T) < 1e-6).sum() >= 2
+    # the normals point into the room
+    for x0, z0, x1, z1, nx, nz in runs:
+        mx, mz = (x0 + x1) / 2 + 0.1 * nx, (z0 + z1) / 2 + 0.1 * nz
+        assert -0.05 < mx < 4.05 and -0.05 < mz < 3.55
+    free = G.free_floor(cols)
+    assert (free & ~plan).sum() <= 0.01 * free.sum()

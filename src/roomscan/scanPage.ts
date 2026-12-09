@@ -17,7 +17,7 @@ const WINDOW_MS = 600;
 /** frames looked at in each window */
 const LOOKS = 3;
 /** the photo's long side (px); the 3D step works at 518 */
-const LONG_SIDE = 1280;
+const LONG_SIDE = 1920; // the photos paint the room: as sharp as the camera gives
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);

@@ -131,6 +131,15 @@ def build_layout(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, photos
     fmin, fmax = c.min(axis=0), c.max(axis=0)
     top = max([2.4] + [b["centre"][1] + b["half"][1] for b in out_boxes])
 
+    # the solid walls and floor plan of the room you see, turned like everything else
+    plan = G.room_plan(cols)
+    walls = []
+    for x0, z0, x1, z1, nx, nz in G.wall_runs(plan, g):
+        a, b = xz((x0, z0)), xz((x1, z1))
+        n = turn_xz(np.array([[nx, nz]]), k)[0]
+        walls.append([float(a[0]), float(a[1]), float(b[0]), float(b[1]), float(n[0]), float(n[1])])
+    height = lev.ceiling if lev.ceiling is not None and 2.1 < lev.ceiling < 3.4 else 2.4
+
     layout = {
         "version": 1,
         "mesh": "scan.glb",
@@ -143,28 +152,41 @@ def build_layout(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, photos
         "props": props,
         "scale": {"factor": float(lev.scale), "guessed": bool(lev.scale_guessed), "from": lev.scale_from, "phoneHeight": float(lev.phone_height)},
         "notes": notes,
+        # for the mesh: the room's plan (cells before the quarter turns) and its walls
+        "shell": {"height": float(height), "walls": walls, "turns": int(k),
+                  "plan": {"x0": float(g.x0), "z0": float(g.z0), "cell": G.CELL,
+                           "rows": ["".join("1" if c else "0" for c in r) for r in plan]}},
     }
     return layout, M
 
 
-def flatten_floor(v: np.ndarray, boxes: list[dict], bump: float = G.BUMP, margin: float = 0.04) -> np.ndarray:
-    """The mesh's floor as one flat plane: every vertex lower than `bump` that is not under the
-    furniture's boxes goes to y = 0 (the physics floor is flat, so the floor you see is too)."""
-    out = v.copy()
-    low = out[:, 1] < bump
-    for b in boxes:
-        if not b["name"].startswith("Solid"):
-            continue
-        (cx, _, cz), (hx, _, hz) = b["centre"], b["half"]
-        low &= ~((np.abs(out[:, 0] - cx) <= hx + margin) & (np.abs(out[:, 2] - cz) <= hz + margin))
-    out[low, 1] = 0.0
-    return out
+class Plan:
+    """The room's floor plan from a layout, for points in the layout's frame (after the turns)."""
 
+    def __init__(self, x0: float, z0: float, cell: float, turns: int, mask: np.ndarray):
+        self.x0, self.z0, self.cell, self.turns, self.mask = x0, z0, cell, turns, mask
+        #: how far each cell is from the outline (m)
+        self.depth = ndimage.distance_transform_edt(mask) * cell
 
-def floor_patch(layout: dict, colour: np.ndarray, below: float = 0.004):
-    """A flat rectangle over the whole floor, just under the scan's own: it shows wherever the scan
-    left a hole. Returns vertices, two up-facing triangles and their colours."""
-    (x0, z0), (x1, z1) = layout["floor"]["min"], layout["floor"]["max"]
-    v = np.array([[x0, -below, z0], [x1, -below, z0], [x1, -below, z1], [x0, -below, z1]], float)
-    f = np.array([[0, 2, 1], [0, 3, 2]])
-    return v, f, np.tile(np.asarray(colour, float), (4, 1))
+    @classmethod
+    def from_layout(cls, layout: dict) -> "Plan":
+        sh = layout["shell"]
+        p = sh["plan"]
+        mask = np.array([[c == "1" for c in r] for r in p["rows"]], bool)
+        return cls(p["x0"], p["z0"], p["cell"], sh["turns"], mask)
+
+    def _cells(self, xz: np.ndarray):
+        pre = turn_xz(np.asarray(xz, float), -self.turns)
+        i = np.floor((pre[:, 0] - self.x0) / self.cell).astype(int)
+        k = np.floor((pre[:, 1] - self.z0) / self.cell).astype(int)
+        ok = (i >= 0) & (k >= 0) & (i < self.mask.shape[0]) & (k < self.mask.shape[1])
+        return np.clip(i, 0, self.mask.shape[0] - 1), np.clip(k, 0, self.mask.shape[1] - 1), ok
+
+    def inside(self, xz: np.ndarray) -> np.ndarray:
+        i, k, ok = self._cells(xz)
+        return ok & self.mask[i, k]
+
+    def depth_at(self, xz: np.ndarray) -> np.ndarray:
+        """How far inside the room each point is (0 outside)."""
+        i, k, ok = self._cells(xz)
+        return np.where(ok, self.depth[i, k], 0.0)
