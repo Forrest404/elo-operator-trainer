@@ -12,7 +12,7 @@ How to use the trainer is in the [README](../README.md). This page is for changi
 | `npm run quest:usb` | The same over a USB cable (port 5174). `npm run mac:usb` is the same |
 | `npm run headset` | `quest:usb`, plus it links a plugged-in Quest through `adb` and opens the page in its browser (`scripts/headset.mjs`) |
 | `node scripts/smoke.mjs` | Starts each of the above in turn and checks it answers |
-| `npm test` | All tests |
+| `npm test` | All tests (the network test runs last, on its own: it checks real time, and the heavy robot tests beside it slow it down on small machines) |
 | `npm run typecheck` | Type check |
 | `npm run build` | Production build in `dist/` |
 | `npm run robot:describe` | Rebuilds the robot's description from the CAD read-out (see "The robot" below) |

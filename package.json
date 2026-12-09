@@ -13,7 +13,7 @@
     "mac:usb": "npm run quest:usb",
     "build": "vite build",
     "preview": "vite preview --host",
-    "test": "vitest run",
+    "test": "vitest run --exclude tests/SimSocket.test.ts && vitest run tests/SimSocket.test.ts",
     "typecheck": "tsc --noEmit",
     "robot:describe": "node tools/cad/build_description.mjs",
     "robot:visual": "node tools/cad/build_visual.mjs",
