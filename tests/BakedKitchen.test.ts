@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { loadGlb } from './helpers/assets';
+import { readPng } from './helpers/png';
 import { fixedCastNoShadows } from '../src/render/shadows';
 
 /** The baked lighting written by blender/bake_kitchen.py, and the Quest budget for the kitchen and the robot in it. */
@@ -28,6 +29,17 @@ describe('baked kitchen lighting', () => {
       expect(a.scale).toBeGreaterThan(0);
     }
     expect(existsSync(resolve(ASSETS, 'lightmaps', 'env.hdr'))).toBe(true);
+  });
+
+  it('every lightmap has light in it (a bake that fails on the GPU leaves an atlas black)', () => {
+    const atlases = JSON.parse(kitchen.userData.lightmaps) as { file: string }[];
+    const dark = atlases.map((a) => {
+      const { data, channels } = readPng(resolve(ASSETS, 'lightmaps', a.file));
+      let black = 0;
+      for (let i = 0; i < data.length; i += channels) if (data[i] < 8 && data[i + 1] < 8 && data[i + 2] < 8) black++;
+      return `${a.file} ${Math.round((100 * black * channels) / data.length)}% black`;
+    });
+    expect(dark.filter((d) => parseInt(d.split(' ')[1]) > 95)).toEqual([]);
   });
 
   it('every fixed surface has a lightmap and its second UV set; loose items have none', () => {

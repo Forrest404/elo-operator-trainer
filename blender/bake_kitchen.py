@@ -3,6 +3,11 @@
 Run after build_kitchen.py:
   Blender -b blender/kitchen.blend --python blender/bake_kitchen.py -- [--size 2048] [--samples 1024] [--quick]
 
+Each atlas is baked by a Blender of its own (this script again, with --atlas N --dump DIR): on the
+Mac's GPU the second or third bake in one Blender ran out of memory, and once Metal fails that
+Blender cannot recover. A failed atlas is tried again in a new Blender, three times at most; if it
+still fails, nothing is written and the last good bake stays.
+
 What it makes:
   * Lighting: daylight (Poly Haven HDRI) through the window, a low sun patch, ceiling downlights,
     the two pendants and the LED strips under the wall cabinets.
@@ -19,7 +24,7 @@ What it makes:
   * public/assets/lightmaps/window.jpg: the view out of the window (shown on Win_View).
   * blender/renders/ref_*.png: Cycles reference renders to compare with the browser.
 """
-import bpy, bmesh, json, math, os, sys, time, warnings
+import bpy, bmesh, hashlib, json, math, os, shutil, subprocess, sys, tempfile, time, warnings
 import numpy as np
 from mathutils import Matrix, Vector
 
@@ -33,6 +38,8 @@ opt = lambda k, d: type(d)(argv[argv.index(k) + 1]) if k in argv else d
 QUICK = '--quick' in argv
 SIZE = opt('--size', 512 if QUICK else 2048)
 SAMPLES = opt('--samples', 64 if QUICK else 1024)
+ATLAS = opt('--atlas', -1)  # set: bake only this atlas, save it to DUMP and stop (see the top)
+DUMP = opt('--dump', '')
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(ROOT, 'public', 'assets', 'lightmaps')
@@ -43,7 +50,7 @@ os.makedirs(OUT_DIR, exist_ok=True)
 os.makedirs(REF_DIR, exist_ok=True)
 scene = bpy.context.scene
 T0 = time.time()
-log = lambda *a: print(f'[bake {time.time() - T0:6.1f}s]', *a, flush=True)
+log = lambda *a: print(f'[bake {time.time() - T0:6.1f}s]' + (f' atlas {ATLAS}:' if ATLAS >= 0 else ''), *a, flush=True)
 
 # ---------------- Cycles on the GPU ----------------
 scene.render.engine = 'CYCLES'
@@ -62,6 +69,10 @@ for dev_type in ('METAL', 'OPTIX', 'CUDA', 'HIP'):
 log('device', scene.cycles.device, prefs.compute_device_type)
 scene.cycles.samples = SAMPLES
 scene.cycles.use_adaptive_sampling = False
+# in 512 px tiles: a whole 2048 px atlas at once ran the Mac's GPU out of memory (the kitchen grew,
+# and other apps share the GPU); tiles take about twice as long
+scene.cycles.use_auto_tile = True
+scene.cycles.tile_size = 512
 scene.cycles.max_bounces = 8
 scene.cycles.diffuse_bounces = 6
 scene.cycles.glossy_bounces = 2
@@ -288,6 +299,9 @@ def bake_into(img, mats, obj, margin):
     select_only([obj])
     bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=margin, margin_type='EXTEND',
                         use_clear=True, target='IMAGE_TEXTURES')
+    # when the GPU runs short of memory, Cycles prints an error and carries on, leaving the image empty
+    if not (pixels(img)[..., 3] > 0.5).any():
+        raise SystemExit(f'{img.name}: the bake came back empty (GPU out of memory?)')
 
 
 def pixels(img):
@@ -330,12 +344,7 @@ def pose_parts(opened):
     bpy.context.view_layer.update()
 
 
-images = []
-for i, objs in enumerate(ATLASES):
-    img = bpy.data.images.new(f'LM{i}', SIZE, SIZE, alpha=True, float_buffer=True)
-    img.colorspace_settings.name = 'Non-Color'
-    img.generated_color = (0, 0, 0, 0)
-    images.append(img)
+def bake_atlas(i, objs, img):
     mats = {s.material for o in objs for s in o.material_slots if s.material}
     t = time.time()
     MARGIN_PX = max(2, SIZE // 256)
@@ -376,6 +385,60 @@ for i, objs in enumerate(ATLASES):
         both = np.where((a[..., 3] > 0.5)[..., None], a, b)
         img.pixels.foreach_set(dilate(both, MARGIN_PX).ravel())
     log(f'baked atlas {i} in {time.time() - t:.0f}s')
+
+
+def uv_print(objs):
+    """A fingerprint of an atlas's lightmap UVs: a Blender of its own must have packed them the same way."""
+    h = hashlib.sha1()
+    for o in objs:
+        layer = o.data.uv_layers['Lightmap'].data
+        uv = np.empty(len(layer) * 2, dtype=np.float32)
+        layer.foreach_get('uv', uv)
+        h.update(o.name.encode())
+        h.update(np.round(uv, 5).tobytes())
+    return h.hexdigest()
+
+
+def bake_elsewhere(i, objs, into):
+    """Bake atlas i in a new Blender, three tries at most; its pixels."""
+    want = uv_print(objs)
+    npy, fp = os.path.join(into, f'atlas{i}.npy'), os.path.join(into, f'atlas{i}.uv')
+    cmd = [bpy.app.binary_path, '-b', bpy.data.filepath, '--python', os.path.abspath(__file__), '--',
+           '--atlas', str(i), '--dump', into, '--size', str(SIZE), '--samples', str(SAMPLES)] + (['--quick'] if QUICK else [])
+    for attempt in range(3):
+        for f in (npy, fp):
+            if os.path.exists(f):
+                os.remove(f)
+        run = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for line in run.stdout:  # pass on how it went, not Cycles' chatter
+            if 'baked atlas' in line or 'came back empty' in line:
+                log('  ' + line.split('] ', 1)[-1].strip())
+        run.wait()
+        if os.path.exists(npy) and os.path.exists(fp) and open(fp).read() == want:
+            return np.load(npy)
+        why = 'its lightmap UVs came out different' if os.path.exists(fp) else 'it failed'
+        log(f'atlas {i}: {why}' + (f', baking it again ({attempt + 2} of 3)' if attempt < 2 else ''))
+    shutil.rmtree(into, ignore_errors=True)
+    raise SystemExit(f'atlas {i} could not be baked; nothing written')
+
+
+images = []
+work = tempfile.mkdtemp(prefix='kitchen-bake-') if ATLAS < 0 else None
+for i, objs in enumerate(ATLASES):
+    img = bpy.data.images.new(f'LM{i}', SIZE, SIZE, alpha=True, float_buffer=True)
+    img.colorspace_settings.name = 'Non-Color'
+    img.generated_color = (0, 0, 0, 0)
+    images.append(img)
+    if ATLAS == i:
+        bake_atlas(i, objs, img)
+        np.save(os.path.join(DUMP, f'atlas{i}.npy'), pixels(img))
+        with open(os.path.join(DUMP, f'atlas{i}.uv'), 'w') as f:
+            f.write(uv_print(objs))
+        sys.exit(0)
+    if ATLAS < 0:
+        img.pixels.foreach_set(bake_elsewhere(i, objs, work).ravel())
+if work:
+    shutil.rmtree(work, ignore_errors=True)
 
 # tidy the bake nodes away so the export doesn't pick up the float images
 for m in bpy.data.materials:
@@ -420,6 +483,12 @@ def despeckle(rgb, covered, passes=2):
         rgb[hot] *= (med[hot] / lum[hot])[:, None]
     return rgb
 
+
+# every atlas is checked before any file is written, so a failed bake leaves the last good one in place
+for i, img in enumerate(images):
+    share = (pixels(img)[..., 3] > 0.5).mean()
+    if share < 0.3:
+        raise SystemExit(f'atlas {i} is only {share * 100:.0f}% covered (the bake failed); nothing written')
 
 meta = []
 for i, img in enumerate(images):

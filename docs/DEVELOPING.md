@@ -101,7 +101,10 @@ uses only messages from a page that draws its robot, and only if every number in
   3. `Blender -b blender/kitchen.blend --python blender/bake_kitchen.py` bakes the lighting with Cycles
      (`--quick` for a fast low-quality check), writes `public/assets/lightmaps/` and re-exports
      `kitchen.glb`. It also renders `blender/renders/ref_*.png`: open the app with `?view=spawn`
-     (or `corner`, `sink`) to see the browser from the same camera.
+     (or `corner`, `sink`) to see the browser from the same camera. At full quality it takes about
+     40 minutes on a Mac: each atlas is baked by a Blender of its own, in tiles, because the GPU ran
+     out of memory otherwise. Leave the GPU to it (no tests or browsers meanwhile). An atlas that
+     fails three times stops the bake before it writes anything.
 - The physics is MuJoCo everywhere: on the computer that serves the page (`npm run quest`), or in the
   page itself on a computer or a headset.
 - `src/config.ts`: every tunable number that is not the robot itself (how the servos are set up, how
