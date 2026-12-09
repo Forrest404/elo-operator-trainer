@@ -248,6 +248,15 @@ for (const S of cfg.SIDES) {
     jaws[k] = { A, B, C, D, P, follow, tip, face };
     outJoints.push({ name: `${S}_rod_${k}`, type: 'hinge', parent: `${S}_link7`, child: `${S}_rod_${k}`, pos: world(D), axis: zAxis, range: null, motor: null, cad: jaw.rodPivot });
     outJoints.push({ name: `${S}_pad_${k}`, type: 'hinge', parent: `${S}_rod_${k}`, child: `${S}_pad_${k}`, pos: world(P), axis: zAxis, range: null, motor: null, cad: jaw.padPivot });
+    // the outer rod: frame pin E, fingertip pin F. A parallelogram with D and P, so it turns as the inner rod does
+    const E = local(jaw.outerPivot), F = local(jaw.outerPadPivot);
+    const outer = boxOf(jaw.outer);
+    for (const [what, pt] of [['frame pin', E], ['fingertip pin', F]]) {
+      if (!inside(pt, outer)) throw new Error(`gripper ${S} jaw ${k}: the outer rod's ${what} is not on the outer rod`);
+    }
+    const skew = Math.hypot(F[0] - E[0] - (P[0] - D[0]), F[1] - E[1] - (P[1] - D[1]));
+    if (skew > 0.02) throw new Error(`gripper ${S} jaw ${k}: the finger is not a parallelogram (off by ${(skew * 10).toFixed(2)} mm)`);
+    outJoints.push({ name: `${S}_outer_${k}`, type: 'hinge', parent: `${S}_link7`, child: `${S}_outer_${k}`, pos: world(E), axis: zAxis, range: null, motor: null, cad: jaw.outerPivot });
   }
   /** Where a jaw's gripping face is across the opening (cm) with the cam turned by `a`. */
   const faceY = (k, a) => {
@@ -285,7 +294,9 @@ for (const S of cfg.SIDES) {
     if (worst > cfg.GRIPPER.fitTolerance) throw new Error(`gripper ${S} jaw ${k}: the cam polynomial is off by ${(worst * 57.3).toFixed(2)} degrees`);
     couplings.push({ joint: `${S}_rod_${k}`, driver: `${S}_grip`, poly: roundAll(poly, 6) });
     couplings.push({ joint: `${S}_pad_${k}`, driver: `${S}_rod_${k}`, poly: [0, -1] });
+    couplings.push({ joint: `${S}_outer_${k}`, driver: `${S}_rod_${k}`, poly: [0, 1] });
     outJoints.find((j) => j.name === `${S}_rod_${k}`).range = roundAll([jaws[k].follow(range[0]), jaws[k].follow(range[1])].sort((x, y) => x - y), 4);
+    outJoints.find((j) => j.name === `${S}_outer_${k}`).range = outJoints.find((j) => j.name === `${S}_rod_${k}`).range;
     gripperReport.push(`${S} jaw ${k}: finger turns ${(jaws[k].follow(range[0]) * 57.3).toFixed(1)} to ${(jaws[k].follow(range[1]) * 57.3).toFixed(1)} deg, polynomial off by at most ${(worst * 57.3).toFixed(3)} deg`);
   }
   gripperReport.push(`${S} gripper: motor ${(range[0] * 57.3).toFixed(1)} to ${(range[1] * 57.3).toFixed(1)} deg, ${closing > 0 ? '+' : '-'} closes; gap ${(gap(open) * 10).toFixed(1)} mm open, ${(gap(0) * 10).toFixed(1)} mm in the CAD pose`);

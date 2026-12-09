@@ -3,7 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { resolve } from 'node:path';
 import * as THREE from 'three';
-import { ELO } from '../src/robot/elo/model';
+import { ELO, JOINT_INDEX, coupled } from '../src/robot/elo/model';
 import { loadGlb } from './helpers/assets';
 
 /** The drawn robot (made from the CAD by blender/build_robot_cad.py) against its description. */
@@ -70,6 +70,67 @@ describe('the drawn robot', () => {
         if (Math.hypot(v.x - j.pos[0], v.y - j.pos[1]) < 0.006) near++; // the hinge turns about z
       }
       expect(near, j.child).toBe(0);
+    }
+  });
+
+  it("turns each finger's outer rod on its own pin in the frame, so the pin stays in it as the claw shuts", () => {
+    // each finger is a parallelogram: the inner rod, the fingertip, and an outer rod that turns
+    // about its own pin, by as much as the inner rod
+    const turned: THREE.Object3D[] = [];
+    try {
+      const q = new Array(ELO.joints.length).fill(0);
+      for (const S of ['L', 'R'] as const) {
+        const grip = ELO.joints.find((j) => j.name === `${S}_grip`)!;
+        q[JOINT_INDEX[grip.name]] = ELO.arms[S].closing > 0 ? grip.range![1] : grip.range![0];
+      }
+      coupled(q);
+      const rest = new Map<string, THREE.Vector3[]>();
+      const pivots = ELO.joints.filter((j) => /^[LR]_outer_[ul]$/.test(j.name));
+      expect(pivots.map((j) => j.name).sort()).toEqual(['L_outer_l', 'L_outer_u', 'R_outer_l', 'R_outer_u']);
+      // the fingertip's pin at the outer rod's far end, where it is now (a parallelogram: as far
+      // from the inner rod's fingertip pin as the outer rod's frame pin is from the inner rod's)
+      const far = (j: (typeof pivots)[number]) => {
+        const rod = ELO.joints.find((r) => r.name === j.name.replace('outer', 'rod'))!;
+        const pad = ELO.joints.find((r) => r.name === j.name.replace('outer', 'pad'))!;
+        const offset = new THREE.Vector3(...j.pos).sub(new THREE.Vector3(...rod.pos));
+        return model.getObjectByName(`JNT_${pad.name}`)!.localToWorld(offset);
+      };
+      const ring = (j: (typeof pivots)[number], centre = new THREE.Vector3(...j.pos)) => {
+        // how far each corner of the outer rod is from a pin's axis
+        const mesh = model.getObjectByName(`VIS_${j.child}`) as THREE.Mesh;
+        const pos = mesh.geometry.getAttribute('position');
+        const axis = new THREE.Vector3(...j.axis), c = centre, v = new THREE.Vector3();
+        const out: number[] = [];
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).sub(c);
+          v.addScaledVector(axis, -v.dot(axis));
+          out.push(v.length());
+        }
+        return out;
+      };
+      for (const j of pivots) {
+        expect(ELO.couplings.find((c) => c.joint === j.name), j.name).toMatchObject({ driver: j.name.replace('outer', 'rod'), poly: [0, 1] });
+        rest.set(j.name, ring(j).map((d) => new THREE.Vector3(d)));
+        rest.set(`${j.name} far`, ring(j, far(j)).map((d) => new THREE.Vector3(d)));
+      }
+      for (const j of ELO.joints) {
+        if (j.type !== 'hinge' || !q[JOINT_INDEX[j.name]]) continue;
+        const node = model.getObjectByName(`JNT_${j.name}`)!;
+        node.quaternion.setFromAxisAngle(new THREE.Vector3(...j.axis), q[JOINT_INDEX[j.name]]);
+        turned.push(node);
+      }
+      model.updateMatrixWorld(true);
+      for (const j of pivots) {
+        for (const [end, after] of [['frame pin', ring(j)], ['fingertip pin', ring(j, far(j))]] as const) {
+          const before = rest.get(end === 'frame pin' ? j.name : `${j.name} far`)!.map((v) => v.x);
+          const round = before.map((d, i) => [d, after[i]]).filter(([d]) => d < 0.003);
+          expect(round.length, `${j.name} ${end}`).toBeGreaterThan(10);
+          for (const [d, e] of round) expect(Math.abs(e - d), `${j.name} ${end}`).toBeLessThan(0.0002);
+        }
+      }
+    } finally {
+      for (const n of turned) n.quaternion.identity();
+      model.updateMatrixWorld(true);
     }
   });
 

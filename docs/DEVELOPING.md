@@ -73,7 +73,7 @@ typed in by hand except the files marked "you can edit".
    - `tools/cad/links.mjs`: which CAD parts move together, and the collision shape fitted to each.
 3. `Blender -b --factory-startup --python tools/cad/limits.py -- <folder of the CAD read-out>` works out
    how far each joint turns before parts run into each other, and writes `robot/limits.json`.
-4. `npm run robot:visual`, then `Blender -b --factory-startup --python blender/build_robot_cad.py`,
+4. `npm run robot:visual`, then `Blender -b --factory-startup --python-exit-code 1 --python blender/build_robot_cad.py`,
    make the drawn robot, `public/assets/robot.glb`: the CAD surfaces that can be seen from outside,
    simplified to 144 000 triangles, one mesh per link.
 

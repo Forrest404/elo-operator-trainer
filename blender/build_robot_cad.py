@@ -35,7 +35,7 @@ TRIANGLES = {
     'base': 9000, 'wheel_front': 4000, 'wheel_right': 4000, 'wheel_left': 4000,
     'lift1': 800, 'lift2': 3000, 'torso': 26000, 'neck': 5000, 'head': 3000,
     'link1': 6500, 'link2': 5500, 'link3': 6000, 'link4': 5500, 'link5': 4500, 'link6': 4500, 'link7': 6500,
-    'cam': 700, 'rod_u': 500, 'rod_l': 500, 'pad_u': 1000, 'pad_l': 1000,
+    'cam': 700, 'rod_u': 500, 'rod_l': 500, 'outer_u': 400, 'outer_l': 400, 'pad_u': 1000, 'pad_l': 1000,
 }
 LIMIT = 150000
 WELD = 2e-5               # corners of one colour closer than this are one corner (m)

@@ -51,22 +51,30 @@ export const GRIPPER = {
   // Each jaw's pins go with the part they are fastened in, so they move with it: the rod has the
   // pin its fingertip turns on and the pin joining its drive rod; the fingertip has the pin at the
   // far end of the outer rod. The pins the rods turn on in the frame stay with the frame.
+  // Each finger is a parallelogram: the outer rod turns about its own pin in the frame (outerPivot),
+  // joined to the fingertip at its far end (outerPadPivot), so it is a part of its own.
   jaws: {
     u: {
-      rod: ['Internal_Rod:1', 'External_Rod:2', 'Driving_Rod:1', 'M2 binding screw - 20mm:3', 'M2 binding screw - 10mm:1'],
+      rod: ['Internal_Rod:1', 'Driving_Rod:1', 'M2 binding screw - 20mm:3', 'M2 binding screw - 10mm:1'],
       pad: ['Distal_Rod:1', 'Tip <2>:1', 'STD00333_plast_tcb_torx_2.5x8:14', 'STD00333_plast_tcb_torx_2.5x8:16', 'M2 binding screw - 16mm:1'],
+      outer: ['External_Rod:2'],
       tip: 'Tip <2>:1',
       rodPivot: 'autorig_upper_internal_to_frame',
       padPivot: 'autorig_upper_internal_to_distal',
+      outerPivot: 'autorig_upper_external_to_frame',
+      outerPadPivot: 'autorig_upper_external_to_distal',
       drivePin: 'autorig_upper_drive_to_internal',
       camPin: 'autorig_upper_drive_to_cam',
     },
     l: {
-      rod: ['Internal_Rod:2', 'External_Rod:1', 'Driving_Rod:2', 'M2 binding screw - 20mm:6', 'M2 binding screw - 10mm:2'],
+      rod: ['Internal_Rod:2', 'Driving_Rod:2', 'M2 binding screw - 20mm:6', 'M2 binding screw - 10mm:2'],
       pad: ['Distal_Rod:2', 'Tip <1>:1', 'STD00333_plast_tcb_torx_2.5x8:7', 'STD00333_plast_tcb_torx_2.5x8:8', 'M2 binding screw - 16mm:2'],
+      outer: ['External_Rod:1'],
       tip: 'Tip <1>:1',
       rodPivot: 'autorig_lower_internal_to_frame',
       padPivot: 'autorig_lower_internal_to_distal',
+      outerPivot: 'autorig_lower_external_to_frame',
+      outerPadPivot: 'autorig_lower_external_to_distal',
       drivePin: 'autorig_lower_drive_to_internal',
       camPin: 'autorig_lower_drive_to_cam',
     },
@@ -85,6 +93,7 @@ function armLinks(S) {
   for (const [k, jaw] of Object.entries(GRIPPER.jaws)) {
     out.push({ name: `${S}_rod_${k}`, parent: `${S}_link7`, parts: jaw.rod.map((p) => `${g}+${p}`) });
     out.push({ name: `${S}_pad_${k}`, parent: `${S}_rod_${k}`, parts: jaw.pad.map((p) => `${g}+${p}`) });
+    out.push({ name: `${S}_outer_${k}`, parent: `${S}_link7`, parts: jaw.outer.map((p) => `${g}+${p}`) });
   }
   return out;
 }
@@ -169,9 +178,11 @@ const armShapes = (S) => ({
     { type: 'box', parts: ['Pincopen camera mount'] },
   ],
   [`${S}_cam`]: [],
-  // the finger's two bars lie at a slant: a box along them, so that it does not reach in between the fingertips
-  [`${S}_rod_u`]: [{ type: 'box', parts: ['Internal_Rod', 'External_Rod'], turn: 'z' }],
-  [`${S}_rod_l`]: [{ type: 'box', parts: ['Internal_Rod', 'External_Rod'], turn: 'z' }],
+  // the finger's two bars lie at a slant: a box along each, so that it does not reach in between the fingertips
+  [`${S}_rod_u`]: [{ type: 'box', parts: ['Internal_Rod'], turn: 'z' }],
+  [`${S}_rod_l`]: [{ type: 'box', parts: ['Internal_Rod'], turn: 'z' }],
+  [`${S}_outer_u`]: [{ type: 'box', parts: ['External_Rod'], turn: 'z' }],
+  [`${S}_outer_l`]: [{ type: 'box', parts: ['External_Rod'], turn: 'z' }],
   // the fingertips are added by the generator from the gripper's own measurements
   [`${S}_pad_u`]: [],
   [`${S}_pad_l`]: [],
@@ -212,5 +223,10 @@ export const NO_CONTACT = [
     [`${S}_rod_u`, `${S}_rod_l`],
     [`${S}_rod_u`, `${S}_pad_l`],
     [`${S}_rod_l`, `${S}_pad_u`],
+    // a finger's outer rod lies beside its inner rod and is pinned to its fingertip
+    ...['u', 'l'].flatMap((k) => {
+      const o = k === 'u' ? 'l' : 'u';
+      return [`${S}_rod_${k}`, `${S}_pad_${k}`, `${S}_rod_${o}`, `${S}_pad_${o}`, `${S}_outer_${o}`].map((n) => [`${S}_outer_${k}`, n]);
+    }).filter(([a, b]) => !(a === `${S}_outer_l` && b === `${S}_outer_u`)),
   ]),
 ];

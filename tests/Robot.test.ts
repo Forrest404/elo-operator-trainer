@@ -174,7 +174,7 @@ describe('the robot as the trainer draws it', () => {
     // each part that casts is drawn a second time for the shadow, and a headset can only draw so many
     const robot = fresh();
     const casts = (name: string) => (robot.j[`VIS_${name}`] as THREE.Mesh).castShadow;
-    const none = [...WHEELS, ...SIDES.flatMap((s) => [`${s}_cam`, `${s}_rod_u`, `${s}_rod_l`, `${s}_pad_u`, `${s}_pad_l`])];
+    const none = [...WHEELS, ...SIDES.flatMap((s) => [`${s}_cam`, `${s}_rod_u`, `${s}_rod_l`, `${s}_outer_u`, `${s}_outer_l`, `${s}_pad_u`, `${s}_pad_l`])];
     for (const name of none) expect(casts(name), name).toBe(false);
     for (const link of ELO.links) if (!none.includes(link.name)) expect(casts(link.name), link.name).toBe(true);
   });
