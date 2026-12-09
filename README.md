@@ -1,7 +1,7 @@
 # ELO Operator Trainer
 
 A practice simulator for driving the ELO robot. You drive the robot round a kitchen, put the trash in the
-bin and put the dishes in the sink, against the clock. It runs in a web browser, on a computer or in a
+bin and put the dishes in the sink or the dish rack, against the clock. It runs in a web browser, on a computer or in a
 Meta Quest headset.
 
 There are three ways to use it. Pick one.

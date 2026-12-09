@@ -51,7 +51,7 @@ export function drawHud(p: Panel, t: CleanupTask, log: string[], trashTotal: num
   if (t.penalty > 0) p.text(`+${t.penalty}s`, 250, 92, 44, ORANGE, 700);
   p.text(`Trash in bin  ${trashDone}/${trashTotal}`, 40, 160, 34, '#fff', 600);
   p.bar(40, 176, 440, 14, trashDone / Math.max(1, trashTotal));
-  p.text(`Dishes to sink  ${dishDone}/${dishTotal}`, 40, 236, 34, '#fff', 600);
+  p.text(`Dishes to sink/rack  ${dishDone}/${dishTotal}`, 40, 236, 34, '#fff', 600);
   p.bar(40, 252, 440, 14, dishDone / Math.max(1, dishTotal), GREEN);
   log.slice(-3).forEach((l, i) => p.text(l, 40, 320 + i * 38, 28, i === log.length - 1 || log.length < 3 ? '#ffd2bf' : MUTED));
   p.end();
