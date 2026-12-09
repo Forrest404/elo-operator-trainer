@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -13,6 +13,7 @@ const fs = require('fs'), path = require('path');
 const dir = process.argv[2];
 const st = (o) => fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify(o));
 st({ stage: '3d', percent: 15, message: 'working' });
+if (fs.existsSync(path.join(dir, 'preview.alive'))) { st({ stage: 'failed', percent: 100, message: 'the map maker was still running' }); process.exit(1); }
 setTimeout(() => {
   if (fs.readdirSync(path.join(dir, 'images')).length === 14) return setInterval(() => {}, 1000); // hangs
   if (fs.readdirSync(path.join(dir, 'images')).length === 13) { st({ stage: 'failed', percent: 100, message: 'no floor found' }); process.exit(1); }
@@ -20,6 +21,21 @@ setTimeout(() => {
   fs.writeFileSync(path.join(dir, 'scan.glb'), 'glb');
   st({ stage: 'done', percent: 100, message: 'your room is ready' });
 }, 150);
+`;
+/** a stand-in for preview.py: marks itself alive, logs start and stop, writes a map with the photo count */
+const FAKE_PREVIEW = `
+const fs = require('fs'), path = require('path');
+const dir = process.argv[2], alive = path.join(dir, 'preview.alive'), events = path.join(dir, '..', '..', 'preview-events');
+fs.writeFileSync(alive, '1');
+fs.appendFileSync(events, 'start ' + path.basename(dir) + '\\n');
+const bye = () => { try { fs.unlinkSync(alive); } catch {} fs.appendFileSync(events, 'stop ' + path.basename(dir) + '\\n'); process.exit(0); };
+process.on('SIGTERM', bye);
+process.stdin.on('end', bye);
+process.stdin.resume();
+setInterval(() => {
+  const n = fs.readdirSync(path.join(dir, 'images')).filter((f) => f.endsWith('.jpg')).length;
+  if (n >= 8) fs.writeFileSync(path.join(dir, 'preview.json'), JSON.stringify({ version: 1, rows: ['..'], photosTotal: n }));
+}, 30);
 `;
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(2000, 7)]);
 
@@ -34,7 +50,8 @@ async function start(o: Record<string, unknown> = {}) {
   writeFileSync(join(dist, 'room.html'), '<!doctype html>room page');
   writeFileSync(join(dist, 'sw.js'), 'self.x=1');
   writeFileSync(join(root, 'fake.cjs'), FAKE_PIPELINE);
-  server = createRoomServer({ dist, rooms: join(root, 'rooms'), pipeline: ['node', join(root, 'fake.cjs')], publicUrl: () => 'https://example.test', minPhotos: 12, ...o });
+  writeFileSync(join(root, 'preview.cjs'), FAKE_PREVIEW);
+  server = createRoomServer({ dist, rooms: join(root, 'rooms'), pipeline: ['node', join(root, 'fake.cjs')], preview: ['node', join(root, 'preview.cjs')], publicUrl: () => 'https://example.test', minPhotos: 12, ...o });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
@@ -198,5 +215,89 @@ describe('room server sessions', () => {
     const sa = await waitFor(a.id, (s) => s.state === 'failed');
     expect(sa.status.message).toMatch(/too long/);
     await waitFor(b.id, (s) => s.state === 'done');
+  });
+
+  describe('the map while filming', () => {
+    const events = () => (existsSync(join(root, 'preview-events')) ? readFileSync(join(root, 'preview-events'), 'utf8').trim().split('\n') : []);
+    const preview = (id: string) => json(fetch(`${base}/api/session/${id}/preview`));
+    async function until(what: () => Promise<boolean> | boolean) {
+      for (let i = 0; i < 100; i++) {
+        if (await what()) return;
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      throw new Error('timed out');
+    }
+
+    it('starts the map maker on the first photo and serves its map', async () => {
+      await start();
+      const s = await newSession();
+      expect((await preview(s.id)).state).toBe('waiting');
+      await upload(s, 1);
+      await until(() => events().length > 0);
+      expect(events()[0]).toMatch(/^start /);
+      expect((await preview(s.id)).map).toBeNull();
+      await upload(s, 8);
+      await until(async () => (await preview(s.id)).map?.photosTotal === 9);
+      expect((await preview(s.id)).state).toBe('working');
+    });
+
+    it('stops the map maker before the room is built, so the two never run together', async () => {
+      await start();
+      const s = await newSession();
+      await upload(s, 12);
+      await until(() => events().length === 1);
+      await post(`/api/session/${s.id}/finish`, undefined, { 'x-token': s.token });
+      const done = await waitFor(s.id, (x) => x.state === 'done' || x.state === 'failed');
+      expect(done.state).toBe('done'); // the fake build fails if the map maker is still alive
+      expect(events()[1]).toMatch(/^stop /);
+    });
+
+    it('makes no map while another room is being built, and the newest scan gets the map maker', async () => {
+      await start({ pipelineTimeoutMs: 60e3 });
+      const a = await newSession();
+      await upload(a, 14); // this room's build hangs
+      await until(() => events().length === 1);
+      await post(`/api/session/${a.id}/finish`, undefined, { 'x-token': a.token });
+      await waitFor(a.id, (x) => x.state === 'processing');
+      const b = await newSession();
+      await upload(b, 3);
+      expect((await preview(b.id)).state).toBe('paused');
+      await new Promise((r) => setTimeout(r, 200));
+      expect(events().filter((e) => e.startsWith('start'))).toHaveLength(1); // only a's, before its Finish
+    });
+
+    it('moves the map maker to the newest scan when an older one is left', async () => {
+      await start();
+      const a = await newSession();
+      await upload(a, 2);
+      await until(() => events().length === 1);
+      const b = await newSession();
+      await upload(b, 2);
+      await until(() => events().length === 3);
+      const [, stopA, startB] = events();
+      expect(stopA).toMatch(/^stop /);
+      expect(startB).toMatch(/^start /);
+      expect(startB.slice(6)).not.toBe(stopA.slice(5));
+    });
+
+    it('a map maker that crashes leaves the scan going, with no map', async () => {
+      await start({ preview: ['node', '-e', 'process.exit(3)'] });
+      const s = await newSession();
+      await upload(s, 2);
+      await until(async () => (await preview(s.id)).state === 'failed');
+      expect((await upload(s, 1)).photos).toBe(3);
+    });
+
+    it('keeps the heading and tilt the phone sends with each photo, ignoring nonsense', async () => {
+      await start();
+      const s = await newSession();
+      const send = (h: Record<string, string>) => post(`/api/session/${s.id}/photo`, JPEG, { 'x-token': s.token, 'content-type': 'image/jpeg', ...h });
+      await send({ 'x-heading': '370.5', 'x-pitch': '-40' });
+      await send({ 'x-heading': 'north', 'x-pitch': '12' });
+      await send({ 'x-heading': '90', 'x-pitch': '300' });
+      await send({});
+      const dir = readdirSync(join(root, 'rooms')).map((d) => join(root, 'rooms', d)).find((d) => existsSync(join(d, 'images')))!;
+      expect(JSON.parse(readFileSync(join(dir, 'images', 'headings.json'), 'utf8'))).toEqual({ '0001.jpg': [10.5, -40], '0003.jpg': [90, null] });
+    });
   });
 });

@@ -46,16 +46,19 @@ def pick_photos(paths: list[Path], most: int) -> list[Path]:
     return [paths[i] for i in idx]
 
 
-def reconstruct(paths: list[Path], device: str, status: Status) -> dict:
+def load_model(device: str):
+    import torch  # noqa: F401
+    from mapanything.models import MapAnything
+
+    return MapAnything.from_pretrained("facebook/map-anything-apache").to(device).eval()
+
+
+def infer(model, paths: list[Path], device: str) -> dict:
     """MapAnything on the photos: per view the 3D points, colours, depth, camera and a mask."""
     import torch
-    from mapanything.models import MapAnything
     from mapanything.utils.image import load_images
 
-    status("model", "loading the 3D model")
-    model = MapAnything.from_pretrained("facebook/map-anything-apache").to(device).eval()
     views = load_images([str(p) for p in paths])
-    status("3d", f"working out the room in 3D from {len(paths)} photos (about a minute)")
     with torch.no_grad():
         out = model.infer(views, memory_efficient_inference=True, use_amp=device != "cpu", amp_dtype="bf16",
                           apply_mask=True, mask_edges=True)
@@ -72,10 +75,20 @@ def reconstruct(paths: list[Path], device: str, status: Status) -> dict:
         res["pose"].append(np_(o["camera_poses"]))
         res["mask"].append(np_(o["mask"])[..., 0] > 0.5)
         res["conf"].append(np_(o["conf"]))
+    return {k: np.stack(v) for k, v in res.items()}
+
+
+def reconstruct(paths: list[Path], device: str, status: Status) -> dict:
+    import torch
+
+    status("model", "loading the 3D model")
+    model = load_model(device)
+    status("3d", f"working out the room in 3D from {len(paths)} photos (about a minute)")
+    rec = infer(model, paths, device)
     del model
     if device == "mps":
         torch.mps.empty_cache()
-    return {k: np.stack(v) for k, v in res.items()}
+    return rec
 
 
 def confident_points(rec: dict, keep: float = 0.75, most: int = 1_500_000, seed: int = 0) -> np.ndarray:
