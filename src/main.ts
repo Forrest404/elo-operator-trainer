@@ -5,6 +5,7 @@ import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 
 import { FixedStepper } from './physics/FixedStepper';
 import { resetProp, type Prop } from './physics/props';
+import { addWristGear } from './robot/wristGear';
 import type { Robot } from './robot/Robot';
 import { MjRobot } from './robot/MjRobot';
 import { readSceneMeta } from './physics/sceneMeta';
@@ -266,6 +267,9 @@ async function main() {
     ghosts[s] = g;
     anchor.add(g);
   }
+  // the wrist cameras and their cables (after the ghost hands, which copy the claws without them)
+  const wristGear = addWristGear(robot);
+
   // the operator's own hands (controller poses) with their X/Y/Z axes, shown while aligning
   const handMarkers = {} as Record<Side, THREE.Object3D>;
   for (const s of SIDES) {
@@ -650,6 +654,7 @@ async function main() {
     // --- visuals
     robot.syncRootToBase(alpha);
     robot.applyPose();
+    wristGear.update();
     for (const p of props) {
       const tr = p.body.translation();
       const ro = p.body.rotation();
@@ -758,6 +763,7 @@ async function main() {
     const dbg = (window as any).sim.cam;
     if (dbg && !xr) {
       rig.matrix.identity();
+      camera.layers.enable(OWN_HEAD_LAYER); // looking from outside: show the whole robot
       camera.position.fromArray(dbg.pos);
       camera.lookAt(tmpV.fromArray(dbg.target));
       if (dbg.fov) { camera.fov = dbg.fov; camera.updateProjectionMatrix(); }

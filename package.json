@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "start": "node launcher/server.mjs",
     "dev": "vite --host",
     "quest": "vite --mode quest --host --port 5173 --strictPort",
     "quest:usb": "vite --mode questusb --host 127.0.0.1 --port 5174 --strictPort",
