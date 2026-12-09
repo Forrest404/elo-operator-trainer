@@ -46,14 +46,13 @@ def quarter_turns(fx: float, fz: float) -> int:
 
 def assign_props(surface, floor) -> list[dict]:
     """Labels for the spots. Everything goes on surfaces the claw can reach: the drill counts an item
-    on the floor as already dropped. Trash first; only trash that finds no surface goes on the floor,
-    and the extras only where a surface is left. pos is where the prop's bottom rests."""
-    s, f = list(surface), list(floor)
+    on the floor as already dropped. Trash first, as much as fits; the extras only where a surface is
+    left. `floor` is not used. pos is where the prop's bottom rests."""
+    s = list(surface)
     out = []
     for label in TRASH:
-        src = s or f
-        if src:
-            out.append({"label": label, "pos": [float(v) for v in src.pop(0)]})
+        if s:
+            out.append({"label": label, "pos": [float(v) for v in s.pop(0)]})
     for label in EXTRAS:
         if s:
             out.append({"label": label, "pos": [float(v) for v in s.pop(0)]})
@@ -81,7 +80,8 @@ def build_layout(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, photos
     spots = G.place(cols, free, ROBOT_RADIUS, REACH, ARM_REACH, n_surface=10, n_floor=5, seed=seed,
                     tops=G.box_tops(cols, boxes))
     if not spots.surface:
-        notes.append("no surface at claw height was found: the trash starts on the floor")
+        raise ValueError("no table or worktop between 35 and 105 cm high was found for the trash. "
+                         "Film the room again, pointing the phone at the tables and worktops too")
 
     k = quarter_turns(*spots.facing)
     Rq = ry(k * math.pi / 2)
@@ -113,10 +113,12 @@ def build_layout(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, photos
         return keep
 
     props = assign_props(turned(spots.surface), turned(spots.floor))
-    if sum(p["label"] in TRASH for p in props) < len(TRASH):
-        notes.append("not enough room for all the trash")
-    if any(p["pos"][1] < 0.05 for p in props):
-        notes.append("too few surfaces at claw height: some trash starts on the floor")
+    trash = sum(p["label"] in TRASH for p in props)
+    if not trash:
+        raise ValueError("no table or worktop the robot can reach was found for the trash. "
+                         "Film the room again, pointing the phone at the tables and worktops too")
+    if trash < len(TRASH):
+        notes.append(f"only room for {trash} pieces of trash on the tables and worktops")
 
     # the ground: all the floor the robot can reach, with the edge walls round it
     g = cols.grid

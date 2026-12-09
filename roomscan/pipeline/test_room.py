@@ -101,7 +101,16 @@ def test_assign_props_puts_everything_on_surfaces_and_never_drops_trash():
     assert sorted(p["label"] for p in props if p["label"] in R.TRASH) == sorted(R.TRASH)
     assert all(p["pos"][1] > 0 for p in props)
     assert len({tuple(p["pos"]) for p in props}) == len(props)
-    # too few surfaces: the trash goes first, the rest of it on the floor, and the extras are left out
+    # too few surfaces: as much trash as fits, never on the floor (it would count as dropped), no extras
     props = R.assign_props(surface[:2], floor)
-    assert sorted(p["label"] for p in props) == sorted(R.TRASH)
-    assert sum(p["pos"][1] > 0 for p in props) == 2
+    assert [p["label"] for p in props] == R.TRASH[:2]
+    assert all(p["pos"][1] > 0 for p in props)
+
+
+def test_a_room_with_nothing_at_claw_height_fails_clearly():
+    pts, cams, down = made_up_room()
+    on_wall = (np.abs(pts[:, 0]) < 0.03) | (np.abs(pts[:, 0] - 4) < 0.03) | (np.abs(pts[:, 2]) < 0.03) | (np.abs(pts[:, 2] - 3.5) < 0.03)
+    keep = on_wall | (pts[:, 1] < 0.05) | (pts[:, 1] > 1.45)  # no worktop, no table
+    pts, cams, down = random_frame(pts[keep], cams, down, scale=0.8, seed=4)
+    with pytest.raises(ValueError, match="no table or worktop"):
+        R.build_layout(pts, cams, down, photos=24)

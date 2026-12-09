@@ -38,7 +38,10 @@ async function start() {
   try {
     const info = await (await fetch('api/info')).json();
     publicBase = info.public || location.origin;
-    session = await (await fetch('api/session', { method: 'POST' })).json();
+    const r = await fetch('api/session', { method: 'POST' });
+    const body = await r.json();
+    if (!r.ok) return fail(body.error ?? 'Could not start a scan.');
+    session = body;
   } catch {
     return fail('Could not reach the room scanner. Is "npm run room" still running?');
   }

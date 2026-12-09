@@ -152,13 +152,14 @@ Then, every time:
 4. Wait about a minute while the computer builds the room, then press **Drive the robot**. The page
    also shows a link for the headset.
 
-The drill in a scanned room is the trash only: put the 5 pieces of trash in the bin. The room you see is
+The drill in a scanned room is the trash only: put the trash (up to 5 pieces, on the tables and worktops) in the bin. The room you see is
 the scan; the robot touches simple boxes lined up with it. Things that are part of the scan (a kettle on
 the worktop) cannot be moved, so clear the worktops before filming if you can.
 
 The public link from `npm run room` changes every time and works only while the command runs. Anyone with
-it can open the pages and drive in a room whose link they have; only the phone that scanned the code can
-send photos, and only this computer can list or delete rooms. Rooms are kept in `~/.cache/elo-roomscan/rooms`.
+it can drive in a room whose link they have. Scans start only on this computer, only the phone that
+scanned the code can send photos, and only this computer can list or delete rooms. The photos stay in
+the room's folder until you delete the room. Rooms are kept in `~/.cache/elo-roomscan/rooms`.
 
 ## The drill
 

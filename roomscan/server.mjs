@@ -32,14 +32,26 @@ const hex = (n) => randomBytes(n).toString('hex');
  * @param {string[]} o.pipeline  the command that processes a room; the room's folder is added at the end
  * @param {() => string} o.publicUrl  the address the phone and the headset use
  */
-export function createRoomServer({ dist, rooms, pipeline, publicUrl, minPhotos = 20, maxPhotos = 200, maxBytes = 3e6, sessionTtlMs = 3600e3, log = () => {} }) {
+export function createRoomServer({ dist, rooms, pipeline, publicUrl, minPhotos = 20, maxPhotos = 200, maxBytes = 3e6, sessionTtlMs = 3600e3, pipelineTimeoutMs = 30 * 60e3, log = () => {} }) {
   dist = resolve(dist);
   rooms = resolve(rooms);
   mkdirSync(rooms, { recursive: true });
+  // a room still queued or being built belongs to a server that has stopped: nothing will finish it
+  for (const id of readdirSync(rooms)) {
+    const dir = join(rooms, id);
+    if (!ID.test(id) || !existsSync(join(dir, 'room.json'))) continue;
+    let stage;
+    try {
+      stage = JSON.parse(readFileSync(join(dir, 'status.json'), 'utf8')).stage;
+    } catch {}
+    if (stage !== 'done' && stage !== 'failed')
+      writeFileSync(join(dir, 'status.json'), JSON.stringify({ stage: 'failed', percent: 100, message: 'the room scanner was stopped while this room was being built: scan again' }));
+  }
   /** id -> { id, token, room, dir, photos, state, touched } ; state: waiting | uploading | queued | processing | done | failed */
   const sessions = new Map();
   const queue = [];
   let running = null;
+  let child = null;
 
   const statusOf = (dir) => {
     try {
@@ -67,14 +79,24 @@ export function createRoomServer({ dist, rooms, pipeline, publicUrl, minPhotos =
     log(`room ${s.room}: processing ${s.photos} photos`);
     const out = createWriteStream(join(s.dir, 'run.log'));
     const p = spawn(pipeline[0], [...pipeline.slice(1), s.dir], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTORCH_ENABLE_MPS_FALLBACK: '1' } });
+    child = p;
     p.stdout.pipe(out, { end: false });
     p.stderr.pipe(out, { end: false });
+    let tooLong = false;
+    const timer = setTimeout(() => {
+      tooLong = true;
+      p.kill('SIGKILL');
+    }, pipelineTimeoutMs);
+    timer.unref();
     const finish = (code) => {
+      if (running !== s) return;
+      clearTimeout(timer);
+      child = null;
       out.end();
       const st = statusOf(s.dir);
       s.state = st?.stage === 'done' && code === 0 ? 'done' : 'failed';
-      if (s.state === 'failed' && st?.stage !== 'failed')
-        writeFileSync(join(s.dir, 'status.json'), JSON.stringify({ stage: 'failed', percent: 100, message: `processing stopped (code ${code}); see run.log` }));
+      if (s.state === 'failed' && (tooLong || st?.stage !== 'failed'))
+        writeFileSync(join(s.dir, 'status.json'), JSON.stringify({ stage: 'failed', percent: 100, message: tooLong ? `building the room took too long (over ${Math.round(pipelineTimeoutMs / 60e3)} min) and was stopped` : `processing stopped (code ${code}); see run.log` }));
       log(`room ${s.room}: ${s.state}${s.state === 'failed' ? ` (${statusOf(s.dir)?.message})` : ''}`);
       running = null;
       runNext();
@@ -87,7 +109,12 @@ export function createRoomServer({ dist, rooms, pipeline, publicUrl, minPhotos =
     res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
     res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
   };
-  const isLocal = (req) => !req.headers['cf-ray'] && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+  /** this computer: from loopback, not through the tunnel (Cloudflare adds cf-ray), and addressed by a
+   * local name (a web page whose own name was pointed at 127.0.0.1 sends its own name as Host) */
+  const isLocal = (req) =>
+    !req.headers['cf-ray'] &&
+    ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) &&
+    /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? '');
   const session = (id) => {
     const s = ID.test(id) ? sessions.get(id) : null;
     if (s) s.touched = Date.now();
@@ -123,7 +150,12 @@ export function createRoomServer({ dist, rooms, pipeline, publicUrl, minPhotos =
     for (const id of readdirSync(rooms)) {
       const dir = join(rooms, id);
       if (!ID.test(id) || !existsSync(join(dir, 'room.json'))) continue;
-      const meta = JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8'));
+      let meta;
+      try {
+        meta = JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8'));
+      } catch {
+        continue;
+      }
       out.push({ ...meta, stage: statusOf(dir)?.stage ?? 'queued', message: statusOf(dir)?.message ?? '' });
     }
     return out.sort((a, b) => b.created - a.created);
@@ -133,6 +165,7 @@ export function createRoomServer({ dist, rooms, pipeline, publicUrl, minPhotos =
     let m;
     if (path === '/api/info' && req.method === 'GET') return send(res, 200, { public: publicUrl(), local: isLocal(req) });
     if (path === '/api/session' && req.method === 'POST') {
+      if (!isLocal(req)) return send(res, 403, { error: 'start a scan on the computer running the room scanner: open http://localhost' + (req.socket.localPort ? `:${req.socket.localPort}` : '') + '/room.html there' });
       sweep();
       const s = { id: hex(6), token: hex(18), room: hex(6), photos: 0, state: 'waiting', touched: Date.now() };
       s.dir = join(rooms, s.room);
@@ -231,7 +264,12 @@ export function createRoomServer({ dist, rooms, pipeline, publicUrl, minPhotos =
       if (!res.headersSent) send(res, 500, { error: 'server error' });
     }
   });
-  server.on('close', () => clearInterval(sweeper));
+  /** stops the room being built, if any (the server is shutting down) */
+  server.stopPipeline = () => child?.kill('SIGKILL');
+  server.on('close', () => {
+    clearInterval(sweeper);
+    server.stopPipeline();
+  });
   return server;
 }
 
@@ -292,6 +330,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     }
     console.log(`\n  Room scanner ready.\n  On this computer open:  http://localhost:${port}/room.html\n  Public link:            ${publicBase}/room.html${local ? '  (no https: a phone camera will not open)' : ''}\n`);
     const stop = () => {
+      server.stopPipeline();
       cf?.proc.kill();
       process.exit(0);
     };

@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { request } from 'node:http';
 // @ts-expect-error plain JS module
 import { createRoomServer } from '../roomscan/server.mjs';
 
@@ -13,6 +14,7 @@ const dir = process.argv[2];
 const st = (o) => fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify(o));
 st({ stage: '3d', percent: 15, message: 'working' });
 setTimeout(() => {
+  if (fs.readdirSync(path.join(dir, 'images')).length === 14) return setInterval(() => {}, 1000); // hangs
   if (fs.readdirSync(path.join(dir, 'images')).length === 13) { st({ stage: 'failed', percent: 100, message: 'no floor found' }); process.exit(1); }
   fs.writeFileSync(path.join(dir, 'layout.json'), '{"version":1}');
   fs.writeFileSync(path.join(dir, 'scan.glb'), 'glb');
@@ -41,6 +43,17 @@ afterEach(async () => {
 });
 const post = (path: string, body?: Buffer | string, headers: Record<string, string> = {}) => fetch(base + path, { method: 'POST', body: body as BodyInit | undefined, headers });
 const json = async (r: Promise<Response> | Response) => (await r).json();
+/** a request with any headers (fetch will not send a foreign Host) */
+function raw(method: string, path: string, headers: Record<string, string>): Promise<number> {
+  return new Promise((ok, fail) => {
+    const req = request(base + path, { method, headers }, (res) => {
+      res.resume();
+      ok(res.statusCode ?? 0);
+    });
+    req.on('error', fail);
+    req.end();
+  });
+}
 async function newSession() {
   return json(post('/api/session'));
 }
@@ -145,5 +158,45 @@ describe('room server sessions', () => {
     await new Promise((r) => setTimeout(r, 250));
     expect((await fetch(`${base}/api/session/${s.id}`)).status).toBe(404);
     expect(readdirSync(join(root, 'rooms'))).toEqual([]);
+  });
+
+  it('starts a scan only for this computer: not through the public link, not for another site pointed at it', async () => {
+    await start();
+    const port = new URL(base).port;
+    expect(await raw('POST', '/api/session', { 'cf-ray': 'abc-LHR' })).toBe(403);
+    // DNS rebinding: a web page whose own name now points at 127.0.0.1
+    expect(await raw('POST', '/api/session', { host: `evil.example:${port}` })).toBe(403);
+    expect(await raw('GET', '/api/rooms', { host: `evil.example:${port}` })).toBe(403);
+    expect(await raw('POST', '/api/session', { host: `localhost:${port}` })).toBe(200);
+    expect(await raw('GET', '/api/rooms', { host: `127.0.0.1:${port}` })).toBe(200);
+  });
+
+  it('a room left half built when the server stopped shows as failed after a restart, so it can be deleted', async () => {
+    const left = mkdtempSync(join(tmpdir(), 'roomserver-left-'));
+    for (const [id, stage] of [['aaaaaaaaaaaa', '3d'], ['bbbbbbbbbbbb', 'queued'], ['cccccccccccc', 'done']]) {
+      mkdirSync(join(left, id));
+      writeFileSync(join(left, id, 'room.json'), JSON.stringify({ id, created: 1, photos: 30 }));
+      writeFileSync(join(left, id, 'status.json'), JSON.stringify({ stage, percent: 50, message: 'x' }));
+    }
+    writeFileSync(join(left, 'dddddddddddd'), 'not a room'); // stray file
+    await start({ rooms: left });
+    const { rooms } = await json(fetch(`${base}/api/rooms`));
+    const stage = Object.fromEntries(rooms.map((r: any) => [r.id, r.stage]));
+    expect(stage).toEqual({ aaaaaaaaaaaa: 'failed', bbbbbbbbbbbb: 'failed', cccccccccccc: 'done' });
+    expect(rooms.find((r: any) => r.id === 'aaaaaaaaaaaa').message).toMatch(/stopped/);
+    expect((await fetch(`${base}/api/rooms/aaaaaaaaaaaa`, { method: 'DELETE' })).status).toBe(200);
+  });
+
+  it('stops a room that takes far too long, and the next one still runs', async () => {
+    await start({ pipelineTimeoutMs: 400 });
+    const a = await newSession();
+    await upload(a, 14);
+    await post(`/api/session/${a.id}/finish`, undefined, { 'x-token': a.token });
+    const b = await newSession();
+    await upload(b, 12);
+    await post(`/api/session/${b.id}/finish`, undefined, { 'x-token': b.token });
+    const sa = await waitFor(a.id, (s) => s.state === 'failed');
+    expect(sa.status.message).toMatch(/too long/);
+    await waitFor(b.id, (s) => s.state === 'done');
   });
 });
