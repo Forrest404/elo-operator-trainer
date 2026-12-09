@@ -88,11 +88,11 @@ export interface ScannedRoom {
   half: { x: number; z: number };
 }
 
-const collider = (name: string, half: [number, number, number], centre: [number, number, number], friction = 0.6) => {
+const collider = (name: string, half: [number, number, number], centre: [number, number, number], friction = 0.6, fence = false) => {
   const o = new THREE.Object3D();
   o.name = `COL_${name}`;
   o.position.set(...centre);
-  Object.assign(o.userData, { shape: 'box', hx: half[0], hy: half[1], hz: half[2], friction, restitution: 0.1 });
+  Object.assign(o.userData, { shape: 'box', hx: half[0], hy: half[1], hz: half[2], friction, restitution: 0.1, fence });
   return o;
 };
 
@@ -110,7 +110,9 @@ export function buildRoom(layout: RoomLayout, kitchen: THREE.Object3D): ScannedR
 
   // the ground: one level box with its top at 0 (the robot's wheels only roll on such boxes)
   root.add(collider('Ground', [half.x + 0.5, 0.05, half.z + 0.5], [centre.x, -0.05, centre.z]));
-  for (const b of layout.boxes) root.add(collider(`Scan_${b.name}`, b.half, b.centre));
+  // Edge boxes keep the robot on floor the scan saw: only its base meets them, so its arms still
+  // reach over them (to a desk whose underside was not seen, say)
+  for (const b of layout.boxes) root.add(collider(`Scan_${b.name}`, b.half, b.centre, 0.6, b.name.startsWith('Edge')));
 
   const spawn = new THREE.Object3D();
   spawn.name = 'SPAWN_Robot';

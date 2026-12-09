@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BASE, MUJOCO } from '../../config';
-import type { RobotXml } from '../../physics/mujoco/buildWorldXml';
+import { FENCE_BIT, type RobotXml } from '../../physics/mujoco/buildWorldXml';
 import { attrs, quat as mjQuat, vec } from '../../physics/mujoco/mjcf';
 import { ELO, BASE_LINK, ROOT_JOINT, WHEELS, bodyName, childrenOf, jointOf, link, originOf, partOf, type ShapeDesc, type V3 } from './model';
 
@@ -60,6 +60,8 @@ function geomXml(linkName: string, s: ShapeDesc, i: number, local: (p: V3) => V3
     friction: vec(0.6, H.torsion, H.roll),
     solref: vec(...H.solref),
     solimp: vec(...H.solimp),
+    // the base also meets the scanned room's invisible fence; the arms reach over it
+    contype: partOf(linkName) === 'base' ? 1 | FENCE_BIT : undefined,
   };
   switch (s.type) {
     case 'box': {

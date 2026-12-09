@@ -205,4 +205,31 @@ describe('a scanned room', () => {
     expect(t2.status.get(can.name)).toBe('done');
     expect(task.total).toBe(0);
   });
+  it("the invisible edge round the scanned floor stops the base, not the arms (they reach over it)", async () => {
+    const layout = copy();
+    // just in front of the robot, where its hands are at rest (the robot faces -Z from z = 1.5)
+    layout.boxes.push({ name: 'Edge6', centre: [1.5, 0.6, 1.1], half: [0.6, 0.6, 0.04] });
+    const room = buildRoom(parseLayout(layout), kitchen);
+    const meta = readSceneMeta(room.root);
+    const robot = new MjRobot(robotModel.clone(true));
+    const w = await MjWorld.create(buildWorldXml(meta, robot.buildXml(meta.spawn)));
+    worlds.push(w);
+    robot.attach(w);
+    const cmd = zeroCommand();
+    const run = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        robot.preStep(cmd, w.timestep);
+        w.step();
+        robot.postStep();
+      }
+    };
+    run(500);
+    expect(robot.depth(new Set(['L', 'R'] as const))).toBe(0);
+    expect(robot.blocked.L || robot.blocked.R).toBe(false);
+    cmd.forward = 1;
+    run(3000);
+    const b = basePose(w);
+    expect(b.z).toBeGreaterThan(1.14); // the base stopped at the edge
+    expect(b.z).toBeLessThan(1.45); // but got right up to it: the hands went over
+  });
 });
