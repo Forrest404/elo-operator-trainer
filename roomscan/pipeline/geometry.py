@@ -52,6 +52,9 @@ PHONE_RANGE = (1.15, 1.5)
 #: outside it sets the scale from CEILING_HEIGHT.
 CEILING_HEIGHT = 2.45
 CEILING_RANGE = (2.2, 3.2)
+#: a floor plane with this share of the scan more than 15 cm below it is a bed or a table hiding the real
+#: floor (about 20% for a bed in a small room); reflections in a shiny floor and stray points give 4-8%
+HIDDEN_FLOOR = 0.12
 
 
 # --------------------------------------------------------------------------- planes, floor, up
@@ -122,11 +125,11 @@ def lowest_layer(h: np.ndarray, cam_h: np.ndarray) -> float | None:
     where the room's points start, coming up from below. Walls give every height about the same
     number of points, so a floor seen only in patches makes no peak; but below the floor there are
     only a few stray points. The floor is the first 5 cm band with at least half the points of a
-    typical band below the cameras."""
+    typical band below the cameras, counting up from the lowest 1% (stray points further down)."""
     below = h[h < np.median(cam_h) - 0.6]
     if len(below) < 2000:
         return None
-    hist, edges = np.histogram(below, bins=np.arange(below.min(), below.max() + 0.05, 0.05))
+    hist, edges = np.histogram(below, bins=np.arange(np.percentile(below, 1), below.max() + 0.05, 0.05))
     if len(hist) < 3:
         return None
     first = np.flatnonzero(hist >= 0.5 * np.median(hist))
@@ -158,7 +161,7 @@ def find_floor(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, planes: 
     ceiling = find_ceiling(planes, hint)
     up = best[0] if best is not None else -ceiling[0] if ceiling is not None else hint
     # a plane with much of the scan well below it is a bed or a table, not the floor
-    if best is not None and ((pts @ best[0] - best[1]) < -0.15).mean() < 0.03:
+    if best is not None and ((pts @ best[0] - best[1]) < -0.15).mean() < HIDDEN_FLOOR:
         return best[0], best[1]
     layer = lowest_layer(pts @ up, cams @ up)
     if layer is None:
@@ -202,9 +205,10 @@ class Leveling:
 
 
 def level_room(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray) -> Leveling:
-    """Find the floor, turn the scan so up is +Y with the floor at 0, and check the scale. A filmed
-    ceiling should be 2.2-3.2 m up, else the scale is set from CEILING_HEIGHT. With no ceiling, a phone
-    filming a room at chest height is held 1.15-1.5 m up, else the scale is set from PHONE_HEIGHT."""
+    """Find the floor, turn the scan so up is +Y with the floor at 0, and check the scale. A phone
+    filming a room at chest height is held 1.15-1.5 m up, and a filmed ceiling is 2.2-3.2 m up. If
+    either looks right the scan's own scale is kept; else the scale is set from CEILING_HEIGHT, or with
+    no ceiling from PHONE_HEIGHT."""
     planes = oriented_planes(pts, cams)
     up, d = find_floor(pts, cams, cam_down, planes)
     R = rotation_to_y(up)
@@ -212,13 +216,16 @@ def level_room(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray) -> Level
     h = float(np.median(heights))
     ceiling = find_ceiling(planes, up)
     c = float(-ceiling[1] - d) if ceiling is not None else None
-    if c is not None and c > 1.5:
-        ok = CEILING_RANGE[0] <= c <= CEILING_RANGE[1]
-        s, source = (1.0, "scan") if ok else (CEILING_HEIGHT / c, "ceiling")
-    else:
+    if c is not None and c <= 1.5:
         c = None
-        ok = PHONE_RANGE[0] <= h <= PHONE_RANGE[1]
-        s, source = (1.0, "scan") if ok else (PHONE_HEIGHT / h, "phone")
+    # the scan's own scale stands if the phone or the ceiling is at a believable height (a high ceiling
+    # in an old flat is real; so is a phone held low); else the ceiling sets it, or failing that the phone
+    if PHONE_RANGE[0] <= h <= PHONE_RANGE[1] or (c is not None and CEILING_RANGE[0] <= c <= CEILING_RANGE[1]):
+        s, source = 1.0, "scan"
+    elif c is not None:
+        s, source = CEILING_HEIGHT / c, "ceiling"
+    else:
+        s, source = PHONE_HEIGHT / h, "phone"
     # floor points sit at up.x = d, which R takes to y = d; shift that to 0
     t = np.array([0.0, -s * d, 0.0])
     return Leveling(R=R, t=t, scale=s, scale_guessed=source != "scan", phone_height=h * s,

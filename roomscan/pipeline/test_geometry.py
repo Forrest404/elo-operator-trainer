@@ -102,6 +102,21 @@ def test_a_floor_hidden_under_clutter_is_found_below_a_filmed_ceiling():
     assert np.median(p[2500:42500, 1]) == pytest.approx(2.45, abs=0.06)  # the ceiling level and up top
 
 
+@pytest.mark.parametrize("below", ["reflections", "noise"])
+def test_a_shiny_floor_or_stray_points_below_it_do_not_move_the_floor(below):
+    pts, cams, down = made_up_room()
+    rng = np.random.default_rng(5)
+    k = int(0.06 * len(pts))
+    if below == "reflections":  # a glossy floor: the room mirrored in it, seen as points under the floor
+        above = pts[pts[:, 1] > 0.1]
+        extra = above[rng.choice(len(above), k, replace=False)] * [1, -1, 1]
+    else:
+        extra = np.c_[rng.uniform(0, 4, k), rng.uniform(-1.0, -0.16, k), rng.uniform(0, 3.5, k)]
+    lev = G.level_room(np.concatenate([pts, extra]), cams, down)
+    assert np.median(lev.apply(pts[:60000])[:, 1]) == pytest.approx(0.0, abs=0.02)
+    assert lev.scale == 1.0
+
+
 def test_a_filmed_ceiling_sets_the_scale_when_the_scan_gets_it_wrong():
     pts, cams, down = cluttered_bedroom(scale=1.4)  # the 3D step made the room 40% too big
     lev = G.level_room(pts, cams, down)
@@ -111,6 +126,23 @@ def test_a_filmed_ceiling_sets_the_scale_when_the_scan_gets_it_wrong():
     # a ceiling at a believable height is left as the scan has it, wherever the phone was held
     lev = G.level_room(*cluttered_bedroom(scale=1.1))
     assert lev.scale == 1.0 and lev.scale_from == "scan"
+
+
+@pytest.mark.parametrize("height", [3.4, 3.8])
+def test_a_high_ceiling_leaves_a_right_sized_scan_alone(height):
+    pts, cams, down = made_up_room()
+    rng = np.random.default_rng(2)
+    ceiling = np.c_[rng.uniform(0, 4, 30000), np.full(30000, height) + rng.normal(0, 0.004, 30000), rng.uniform(0, 3.5, 30000)]
+    lev = G.level_room(np.concatenate([pts, ceiling]), cams, down)
+    assert lev.scale == 1.0 and lev.scale_from == "scan"
+
+
+def test_the_underside_of_wall_cupboards_is_not_a_ceiling():
+    # the scan came out 20% big; the only plane facing down above the phone is the wall cupboards' underside
+    pts, cams, down = random_frame(*made_up_room(), scale=1.2)
+    lev = G.level_room(pts, cams, down)
+    assert lev.scale_from == "phone"
+    assert lev.scale == pytest.approx(1 / 1.2, rel=0.04)
 
 
 def test_wall_direction_finds_the_walls():

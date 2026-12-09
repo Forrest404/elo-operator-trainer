@@ -19,17 +19,28 @@ import os
 import queue
 import sys
 import threading
+import time
 import traceback
 from pathlib import Path
 
 
-def serve(commands: "queue.Queue", out, load, build, map_once, due, poll: float = 0.5) -> None:
+#: seconds the worker rests after a map, so a Finish often finds it free (a map can't be stopped: a Finish
+#: during one waits for it, 15-25 s)
+REST = 8.0
+#: after a map that says the room looks complete, Finish is likely next: no new map for this long
+REST_DONE = 30.0
+
+
+def serve(commands: "queue.Queue", out, load, build, map_once, photos, poll: float = 0.5,
+          rest: float = REST, rest_done: float = REST_DONE, clock=time.monotonic) -> None:
     """The command loop. commands: lines (None = the end); out(line) sends a line to the server;
-    load() -> model; build(model, folder) -> ok; map_once(model, folder, last) -> new last;
-    due(folder, last) -> whether a new map is worth making."""
+    load() -> model; build(model, folder) -> ok; map_once(model, folder) -> whether the room looks
+    complete (writes the map); photos(folder) -> how many photos the scan has."""
+    import preview as P
+
     model = load()
     out(json.dumps({"ready": True}))
-    mapping, last = None, 0
+    mapping, last, next_at = None, 0, 0.0
     while True:
         try:
             line = commands.get(timeout=poll) if mapping else commands.get()
@@ -45,7 +56,7 @@ def serve(commands: "queue.Queue", out, load, build, map_once, due, poll: float 
             if not isinstance(cmd, dict):
                 continue
             if "map" in cmd:
-                mapping, last = cmd["map"], 0
+                mapping, last, next_at = cmd["map"], 0, 0.0
             if cmd.get("build"):
                 mapping = None
                 folder = cmd["build"]
@@ -56,12 +67,18 @@ def serve(commands: "queue.Queue", out, load, build, map_once, due, poll: float 
                     ok = False
                 out(json.dumps({"built": folder, "ok": ok}))
             continue
-        if mapping and due(mapping, last):
-            try:
-                last = map_once(model, mapping, last)
-            except Exception:  # noqa: BLE001 - a bad map is skipped
-                traceback.print_exc()
-                last = last + 1
+        if not mapping or clock() < next_at:
+            continue
+        total = photos(mapping)
+        if not P.due(total, last):
+            continue
+        last = total  # a map that fails is tried again only once more photos have come
+        try:
+            complete = bool(map_once(model, mapping))
+        except Exception:  # noqa: BLE001 - a bad map is skipped
+            traceback.print_exc()
+            complete = False
+        next_at = clock() + (rest_done if complete else rest)
 
 
 @contextlib.contextmanager
@@ -98,6 +115,7 @@ def main(device: str) -> None:
 
     def build(model, folder):
         folder = Path(folder)
+        _free(device)  # what the maps left cached, before the build needs it
         with logging_to(folder / "run.log"):
             ok = RUN.run(folder, most=48, device=device, model=model)
         _free(device)
@@ -106,12 +124,13 @@ def main(device: str) -> None:
     def photos(folder):
         return len(list((Path(folder) / "images").glob("*.jp*g")))
 
-    def map_once(model, folder, last):
+    def map_once(model, folder):
         folder = Path(folder)
         with logging_to(folder / "preview.log"):
-            return P.map_once(model, folder, device)
+            m = P.map_once(model, folder, device)
+        return m["closed"] and m["coverage"] >= P.COMPLETE
 
-    serve(lines, out, load, build, map_once, lambda folder, last: P.due(photos(folder), last))
+    serve(lines, out, load, build, map_once, photos)
 
 
 def _free(device: str) -> None:

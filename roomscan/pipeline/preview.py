@@ -27,6 +27,15 @@ FIRST, EVERY = 8, 6
 WALL_SEAL = 2
 #: a gap worth filming is this many cells wide somewhere, and this many cells in all
 GAP_WIDTH, GAP_CELLS = 3, 12
+#: how far round the phone (and round what was seen) the map looks for parts of the room not filmed (cells)
+REACH = 15
+#: for telling whether the filmed walls close the room, walls are grown by this many cells, which shuts
+#: doorways and gaps up to about 1 m
+DOOR_SEAL = 6
+#: the most coverage a room whose walls are not closed round the phone can show: never "complete"
+OPEN_MAX = 0.7
+#: the coverage at which the phone says the room looks complete (as COMPLETE in src/roomscan/coverage.ts)
+COMPLETE = 0.75
 #: photos per map: the newest few, the rest spread over the whole walk
 MOST, NEWEST = 24, 4
 
@@ -130,20 +139,46 @@ def make_map(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, cam_fwd: n
     seen = ndimage.binary_closing(coarse(cols.floor_seen), structure=np.ones((3, 3))) & ~wall & ~standing
     occupied = seen | standing | wall
 
-    # the room: inside the main extent of what was seen, and reachable from where the phone has been
-    # without crossing a wall. An unfilmed corner is reachable (its walls were never seen) and so a gap;
-    # the other side of a filmed wall is not.
+    # the room: reachable from where the phone has been without crossing a wall. The map looks REACH
+    # cells beyond what was seen and beyond the phone, so the far side of an unfilmed room, or the floor
+    # round a phone standing past what it has filmed, shows as gaps. An unfilmed corner is reachable (its
+    # walls were never seen) and so a gap; the other side of a filmed wall is not.
     ii, kk = np.nonzero(occupied)
     i0, i1 = np.percentile(ii, [0.5, 99.5]).round().astype(int)
     k0, k1 = np.percentile(kk, [0.5, 99.5]).round().astype(int)
-    box = np.zeros_like(occupied)
-    box[max(i0 - 1, 0): i1 + 2, max(k0 - 1, 0): k1 + 2] = True
-    open_ = box & ~ndimage.binary_dilation(wall, iterations=WALL_SEAL)
-    ci = np.clip(((c[:, 0] - g.x0) / CELL).astype(int), 0, nx - 1)
-    ck = np.clip(((c[:, 2] - g.z0) / CELL).astype(int), 0, nz - 1)
-    lab, _ = ndimage.label(open_)
-    ids = {int(lab[a, b]) for a, b in zip(ci, ck)} - {0}
-    reach = np.isin(lab, list(ids)) if ids else seen.copy()
+    ci = np.floor((c[:, 0] - g.x0) / CELL).astype(int)
+    ck = np.floor((c[:, 2] - g.z0) / CELL).astype(int)
+    lo_i, hi_i = min(i0, ci.min()) - REACH, max(i1, ci.max()) + REACH + 1
+    lo_k, hi_k = min(k0, ck.min()) - REACH, max(k1, ck.max()) + REACH + 1
+
+    def grow(m):  # the layer on the grown grid: from (lo_i, lo_k) to (hi_i, hi_k), outside the scan empty
+        out = np.zeros((hi_i - lo_i, hi_k - lo_k), bool)
+        a, b = max(lo_i, 0), min(hi_i, nx)
+        e, f = max(lo_k, 0), min(hi_k, nz)
+        out[a - lo_i: b - lo_i, e - lo_k: f - lo_k] = m[a:b, e:f]
+        return out
+
+    seen, standing, wall, occupied = grow(seen), grow(standing), grow(wall), grow(occupied)
+    nx, nz = seen.shape
+    gx0, gz0 = g.x0 + lo_i * CELL, g.z0 + lo_k * CELL
+    ci, ck = ci - lo_i, ck - lo_k
+
+    def from_phone(seal):
+        """The open cells (walls grown by seal) the phone can walk to, and whether that reaches the edge."""
+        open_ = ~ndimage.binary_dilation(wall, iterations=seal)
+        # a phone standing in a grown wall walks from the nearest open cell
+        _, (ni, nk) = ndimage.distance_transform_edt(~open_, return_indices=True)
+        lab, _ = ndimage.label(open_)
+        ids = {int(lab[ni[a, b], nk[a, b]]) for a, b in zip(ci, ck)} - {0}
+        reach = np.isin(lab, list(ids))
+        edge = reach[[0, -1], :].any() or reach[:, [0, -1]].any()
+        return reach, edge
+
+    reach, _ = from_phone(WALL_SEAL)
+    room, leaks = from_phone(DOOR_SEAL)
+    closed = not leaks
+    if closed:  # gaps only inside the room the walls close (grown back out to the walls), not past a doorway
+        reach &= ndimage.binary_dilation(room, iterations=DOOR_SEAL + 1)
     gap = reach & ~occupied
     # thin strips beside furniture and specks between points are not places to go and film: keep the
     # patches at least GAP_WIDTH cells wide somewhere, and of them those of GAP_CELLS or more
@@ -164,7 +199,7 @@ def make_map(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, cam_fwd: n
     chars[wall] = "W"
     chars[gap] = "?"
     chars = chars[a0:a1, b0:b1]
-    x0, z0 = g.x0 + a0 * CELL, g.z0 + b0 * CELL
+    x0, z0 = gx0 + a0 * CELL, gz0 + b0 * CELL
     rows = ["".join(chars[:, r]) for r in range(chars.shape[1])]  # one string per z row, x along it
 
     yaws = _yaw(f)
@@ -178,7 +213,8 @@ def make_map(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, cam_fwd: n
         "nz": int(b1 - b0),
         "rows": rows,
         "cams": [[round(float(x), 2), round(float(z), 2), round(float(y), 1)] for (x, _, z), y in zip(c, yaws)],
-        "coverage": round(n_seen / max(n_seen + n_gap, 1), 3),
+        "coverage": round(min(n_seen / max(n_seen + n_gap, 1), 1.0 if closed else OPEN_MAX), 3),
+        "closed": closed,
         "compassOffsetDeg": _offset(headings, yaws) if headings is not None else None,
     }
 
@@ -202,8 +238,8 @@ def write_json(path: Path, obj: dict) -> None:
     os.replace(tmp, path)
 
 
-def map_once(model, folder: Path, device: str) -> int:
-    """One map of the scan in folder, from the photos so far. Returns how many photos there were."""
+def map_once(model, folder: Path, device: str) -> dict:
+    """One map of the scan in folder, from the photos so far; written to preview.json and returned."""
     import run as RUN
 
     photos = sorted((folder / "images").glob("*.jp*g"))
@@ -218,7 +254,7 @@ def map_once(model, folder: Path, device: str) -> int:
     m.update(made=int(time.time() * 1000), photosUsed=len(pick), photosTotal=total, seconds=round(time.time() - t, 1))
     write_json(folder / "preview.json", m)
     print(f"map from {len(pick)} of {total} photos in {time.time() - t:.1f} s, coverage {m['coverage']}", flush=True)
-    return total
+    return m
 
 
 if __name__ == "__main__":

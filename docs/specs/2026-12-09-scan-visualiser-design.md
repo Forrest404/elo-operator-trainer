@@ -65,9 +65,12 @@ is right the first time. They also asked for the phone to use its widest camera 
     `{"built": "<room folder>", "ok": true|false}`.
 
   Because one process does both, a map and a build never hold the graphics memory together, and builds no
-  longer load the model (about 45 s faster). A job's output goes to `preview.log` or `run.log` in the room
+  longer load the model (about 45 s faster). A map can't be stopped once it runs, so a Finish during one
+  waits for it (15–35 s). To make that rarer, the worker rests 8 s after each map, and 30 s after a map
+  that says the room looks complete (Finish is likely next). The graphics cache is emptied before a build. A job's output goes to `preview.log` or `run.log` in the room
   folder; the worker's own to `worker.log`. It exits when its stdin closes.
-- A map is made whenever at least 8 photos exist and 6 new ones have come in (`preview.map_once`). It uses
+- A map is made whenever at least 8 photos exist and 6 new ones have come in (`preview.map_once`); a map
+  that fails is tried again only once 6 more have come. It uses
   up to 24 photos: the newest 4, and the rest spread over the directions filmed (12 sectors of 30°, floor
   shots in a group of their own, taken in turn), or spread over the walk when there are no headings. 24
   photos take about 14 s (26 s on a busy machine); with 16 the gaps came out too large to be useful.
@@ -80,12 +83,17 @@ is right the first time. They also asked for the phone to use its widest camera 
   - `W` wall or tall furniture (top > 1.3 m)
   - `?` gap: a part of the room not seen yet (below)
   - a space: outside the room
-- **Gaps.** Within the box round everything seen, flood out from the cells the phone has been in, through
-  every cell that is not a wall (walls first grown by 2 cells, so the flood doesn't leak through gaps in
-  them). Unseen cells the flood reaches are gaps, if the patch is at least 3×3 cells somewhere and 12
-  cells in all. So the space behind a wall is outside, and a corner not filmed is a gap.
+- **Gaps.** The map looks 1.2 m beyond what was seen and beyond every place the phone has been. From
+  where the phone has been, flood out through every cell that is not a wall (walls grown by 2 cells, so
+  the flood doesn't leak through holes in them). Unseen cells the flood reaches are gaps, if the patch
+  is at least 3×3 cells somewhere and 12 cells in all. So an unfilmed corner is a gap, and so is the far
+  half of a room the phone hasn't turned to, or the floor round a phone standing past what it filmed.
+- **Closed or not.** The same flood with walls grown by 6 cells (which shuts doorways up to about 1 m)
+  says whether the filmed walls close the room round the phone. In a closed room, gaps are only looked
+  for inside it, not out through a doorway. A room that isn't closed shows at most 70% coverage, so it
+  is never called complete; an open-plan space never is, and its user presses Finish when they judge.
 - `preview.json`: `{version: 1, made, photosUsed, photosTotal, seconds, cell, x0, z0, nx, nz,
-  rows: [string], cams: [[x, z, yawDeg]], coverage, compassOffsetDeg | null}`. `coverage` = seen floor /
+  rows: [string], cams: [[x, z, yawDeg]], coverage, closed, compassOffsetDeg | null}`. `coverage` = seen floor /
   (seen floor + gaps).
 - **Heading to map.** With each photo, the phone sends its heading and pitch (headers `x-heading` and
   `x-pitch`). The heading is in the motion sensors' own frame, not true north: the map only needs the
@@ -183,6 +191,9 @@ and map sizes, the hint wording, and the polling details, within the numbers abo
   needed), 253 physics boxes instead of 911, straighter walls and less clutter.
 - Two real scans of a small cluttered bedroom failed with "no floor found": the floor was hidden under a
   bed, bags and clothes, so no plane caught it. Up now comes from a filmed ceiling when there is one, and
-  the floor is where the room's points start; a ceiling at a believable height (2.2–3.2 m) also checks the
-  scale. Those scans still fail ("not enough free floor"): their 3D result is smeared, and the map would
+  the floor is where the room's points start. A floor plane is passed over for that only when 12% or more
+  of the scan lies well below it (a bed in a small room gives about 20%; reflections in a shiny floor and
+  stray points 4–8%). The scan's own scale stands when the phone (1.15–1.5 m) or the ceiling (2.2–3.2 m)
+  is at a believable height; only when both look wrong does the ceiling set it, so a high ceiling in an
+  old flat leaves a right-sized room alone. Those scans still fail ("not enough free floor"): their 3D result is smeared, and the map would
   have shown it as mostly orange.
