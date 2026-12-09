@@ -6,8 +6,8 @@ import type { MjWorld } from './MjWorld';
 /**
  * MuJoCo version of ImpactMonitor: watches for contacts that start this step.
  *  - a dish whose new contact comes in faster than PHYSICS.dishBreakSpeed (relative) breaks,
- *  - the robot's base/column newly touching fixed furniture (not the floor) faster than
- *    PHYSICS.bumpSpeed is a bump.
+ *  - any part of the robot newly touching fixed furniture (not the floor) while it drives faster
+ *    than PHYSICS.bumpSpeed is a bump.
  * Velocities are sampled before each step so we see the pre-impact speed.
  */
 export class MjImpactMonitor {

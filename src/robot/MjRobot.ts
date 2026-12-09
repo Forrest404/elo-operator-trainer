@@ -429,10 +429,14 @@ export class MjRobot extends Robot {
     return Math.max(0, -this.clawSigned());
   }
 
-  /** MuJoCo geom ids of the base's shell (for bump detection). */
+  /**
+   * MuJoCo geom ids of everything on the robot that can run into furniture (for bump detection):
+   * its whole body and arms, not only the base, which slides under the cupboards' toe kicks so
+   * the column or an arm often meets them first. The wheels touch the floor, so they are left out.
+   */
   override colliderHandles() {
     const h = new Set<number>();
-    for (const [g, part] of this.geomGroup) if (part === 'base' && !this.wheelGeoms.has(g)) h.add(g);
+    for (const [g] of this.geomGroup) if (!this.wheelGeoms.has(g)) h.add(g);
     return h;
   }
 }
