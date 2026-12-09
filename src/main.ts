@@ -767,6 +767,10 @@ async function main() {
   let frameNo = 0;
 
   function placeHud(xr: boolean) {
+    // the desktop view looks down at the worktop, so there the results sit lower, facing it, and
+    // their title is not cut off at the top of the screen; in a headset they stay at eye height
+    results.mesh.position.y = eye.y - (xr ? 0.1 : 0.3);
+    results.mesh.rotation.x = xr ? 0 : -0.3;
     const grip = xrInput.grips.left;
     if (xr && grip) {
       if (hud.mesh.parent !== grip) {
