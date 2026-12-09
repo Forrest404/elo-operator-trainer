@@ -40,7 +40,7 @@ Each rule becomes a test that reads the built kitchen, so a later change that br
 | Pots, pan, mixing bowls | On cupboard floors at 0.12 m | On a shelf at 0.42 m | Below reach today |
 | Top shelf of wall cabinets | 1.80 m | 1.62 m (1.72 m, left empty, over the tall jars) | Out of reach at full lift |
 | Island | 1.17 m from the back run | 0.10 m nearer the front wall: 1.27 m from the back run | The robot needs 1.2 m to turn with its arms out. A change to the layout I had said would stay: see below |
-| Wall cabinet in the corner | Two doors, the first against the side wall | A fixed front over the corner (0.68 m), then one door | The robot cannot stand where it could reach a door in the corner; the base cabinets below already have a blind corner |
+| Wall cabinet in the corner | Three doors, the first against the side wall | A fixed front over the corner (0.68 m), then two doors | The robot cannot stand where it could reach a door in the corner; the base cabinets below already have a blind corner |
 | Dining table and chairs | Chairs leave gaps of 0.31 and 0.34 m | Table 0.3 m nearer the front wall; chairs at its two ends and wall side; the island side left open | The robot can get to the table and past it |
 | Mug | 82 mm wide | 66 mm | Wider than the claw today |
 | Glass, apple, paper ball, banana peel | 74, 78, 70, 70 mm | 64, 66, 68, 60 mm | Rule 1 |
@@ -95,11 +95,6 @@ Work goes on a new local branch `robot-kitchen` off `kitchen-v2`, in its own fol
 - **Physics cost.** About 15 more loose bodies on 120. It is far inside the budget on the Mac; the headset itself is still unmeasured.
 - **The robot-driven tests** may show a rule number is too tight (for example a door the claw can reach but not swing past the base). Then the kitchen changes again, not the test.
 - **The lighting bake** is slow and has only been run on this Mac.
-
-## Rules I am keeping
-- Local commits as Forrest only. No push and no deploy until you ask.
-- `.blend` files and anything else Blender writes are scanned for the home-folder name and never committed.
-- The other local branch, `cad-robot`, is not pushed.
 
 ## Changed while building
 
