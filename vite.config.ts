@@ -59,7 +59,9 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   // the app shell for page loads; everything else straight from the cache, network as a fallback
-  const key = req.mode === 'navigate' ? './index.html' : req;
+  // a page of this build (bench.html) is served as itself; any other address opens the trainer
+  const page = './' + new URL(req.url).pathname.split('/').pop();
+  const key = req.mode === 'navigate' ? (page.endsWith('.html') && URLS.includes(page) ? page : './index.html') : req;
   e.respondWith(
     caches.open(CACHE).then((c) =>
       c.match(key, { ignoreSearch: true, ignoreVary: true }).then((hit) => hit || fetch(req).then((res) => {
