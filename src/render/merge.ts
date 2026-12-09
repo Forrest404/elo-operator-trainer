@@ -96,3 +96,39 @@ export function mergeRigid(root: THREE.Object3D, isPart: (o: THREE.Object3D) => 
   }
   return { before, after };
 }
+
+/**
+ * One live shadow for an item drawn with several meshes. Each mesh that casts a shadow is drawn once
+ * more for the shadow map (a row of wine bottles: 12 meshes, 12 extra draw calls). Instead, one
+ * copy of all of their shapes, on a layer only the shadow camera draws, casts it; the meshes
+ * themselves stop casting and are marked so (userData.shadowFromProxy) for whoever switches the
+ * item's shadow on again. Returns the copy, or null for an item of one mesh (nothing to gain).
+ */
+export function shadowProxy(root: THREE.Object3D, layer: number): THREE.Mesh | null {
+  root.updateMatrixWorld(true);
+  const meshes: THREE.Mesh[] = [];
+  root.traverse((o) => ((o as THREE.Mesh).isMesh && o.castShadow ? meshes.push(o as THREE.Mesh) : 0));
+  if (meshes.length < 2) return null;
+  const toLocal = root.matrixWorld.clone().invert();
+  const geos = meshes.map((m) => {
+    const g = new THREE.BufferGeometry();
+    const src = m.geometry.index ? m.geometry : m.geometry.clone().setIndex([...Array(m.geometry.attributes.position.count).keys()]);
+    g.setAttribute('position', src.attributes.position.clone());
+    g.setIndex(src.index!.clone());
+    return g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(toLocal, m.matrixWorld));
+  });
+  // two-sided only if a mesh was (thin leaves): a one-sided mesh casts from its back faces, which keeps
+  // the item's own surface free of shadow speckle, and the copy must do the same
+  const twoSided = meshes.some((m) => (m.material as THREE.Material).side === THREE.DoubleSide);
+  const proxy = new THREE.Mesh(mergeGeometries(geos, false)!, new THREE.MeshBasicMaterial({ side: twoSided ? THREE.DoubleSide : THREE.FrontSide }));
+  proxy.name = 'SHADOW_PROXY';
+  proxy.castShadow = true;
+  proxy.receiveShadow = false;
+  proxy.layers.set(layer);
+  for (const m of meshes) {
+    m.castShadow = false;
+    m.userData.shadowFromProxy = true;
+  }
+  root.add(proxy);
+  return proxy;
+}

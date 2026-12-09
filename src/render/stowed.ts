@@ -83,7 +83,8 @@ export function stowedItems(views: ViewPart[], props: Hideable[]) {
         it.object.visible = !(inside && shut);
         if (inside !== item.wasInside) {
           item.wasInside = inside;
-          it.object.traverse((m) => ((m as THREE.Mesh).isMesh ? (m.castShadow = !inside) : 0));
+          // (a mesh whose shadow a shadow-only copy casts stays off: see shadowProxy)
+          it.object.traverse((m) => ((m as THREE.Mesh).isMesh ? (m.castShadow = !inside && !m.userData.shadowFromProxy) : 0));
         }
       }
     },

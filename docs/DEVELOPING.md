@@ -129,9 +129,11 @@ uses only messages from a page that draws its robot, and only if every number in
 ## Quest performance notes
 
 - The static kitchen is merged into one mesh per material, and the robot is one mesh per link. The
-  claws' small parts and the wheels cast no shadow (each part that casts is drawn twice). Measured in
-  the browser at the start position, shadow pass included: about 220 draw calls from the robot's view
-  and 255 from behind it (the kitchen is 200 of those, the robot 55).
+  claws' small parts and the wheels cast no shadow (each part that casts is drawn twice). A loose item
+  of several meshes casts its live shadow through one shadow-only copy of its shape (the wine bottles:
+  1 extra draw call, not 12). Measured in the browser at the start position, shadow pass included:
+  about 220 draw calls from the robot's view and 250 from behind it. The scene is about 330k
+  triangles (the kitchen 52k as drawn, loose items 129k, the robot 145k).
 - The physics must take under 4 ms of each frame on the device that runs it: open `bench.html` there.
 - On Quest: 1024 px shadow map, no extra point lights, a 90 Hz target refresh rate (72 Hz fallback),
   fixed foveation, and a comfort vignette while driving.

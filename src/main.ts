@@ -36,7 +36,7 @@ import { CleanupTask, type TaskItem } from './task/CleanupTask';
 import { Panel } from './ui/Panel';
 import { drawMenu, drawAlign, drawHud, drawResults } from './ui/Screens';
 import { OPERATOR, MUJOCO } from './config';
-import { mergeStatic, mergeRigid } from './render/merge';
+import { mergeStatic, mergeRigid, shadowProxy } from './render/merge';
 import { applyBakedLighting } from './render/baked';
 import { makeAxes, makeHandMarker } from './ui/Gizmo';
 
@@ -194,6 +194,12 @@ async function main() {
   console.info(`static kitchen: ${merged.before} meshes -> ${merged.after} draw calls`);
   props.forEach((p) => p.object.traverse((o) => ((o as THREE.Mesh).isMesh ? ((o.castShadow = true), (o.receiveShadow = true)) : 0)));
   props.forEach((p) => mergeRigid(p.object, () => false)); // e.g. a chair: 8 meshes -> 3
+  // one live shadow per loose item, cast by a copy of its shape that only the shadow camera draws
+  // (the wine bottles: 12 shadow draw calls -> 1)
+  const SHADOW_ONLY_LAYER = 4;
+  sun.shadow.camera.layers.enable(SHADOW_ONLY_LAYER);
+  const proxies = props.filter((p) => shadowProxy(p.object, SHADOW_ONLY_LAYER)).length;
+  console.info(`shadows: ${proxies} loose items cast through one shadow-only copy`);
   partViews.forEach((p) => {
     if (!baked) p.object.traverse((o) => ((o as THREE.Mesh).isMesh ? ((o.castShadow = true), (o.receiveShadow = true)) : 0));
     mergeRigid(p.object, () => false);

@@ -7,6 +7,7 @@ import { MjWorld } from '../src/physics/mujoco/MjWorld';
 import { mjProps } from '../src/physics/mujoco/mjProps';
 import { showPart, viewParts } from '../src/physics/parts';
 import { stowedItems } from '../src/render/stowed';
+import { shadowProxy } from '../src/render/merge';
 
 /** Things shut away in cupboards are not drawn: nobody can see them, and the Quest has a draw-call budget. */
 let kitchen: THREE.Group;
@@ -72,6 +73,21 @@ describe('stowed items', () => {
     mug.object.position.add(new THREE.Vector3(0, 0, 1));
     stowed.update();
     expect(casts(mug.object)).toBe(true);
+  });
+
+  it('an item with a shadow-only copy casts through the copy alone once taken out', async () => {
+    const { props, views, stowed } = await setup();
+    const mug = props.find((p) => p.label === 'Coffee mug')!;
+    mug.object.traverse((m) => ((m as THREE.Mesh).isMesh ? (m.castShadow = true) : 0));
+    const proxy = shadowProxy(mug.object, 5);
+    for (const v of views) showPart(v, v.def.range[1]);
+    stowed.update();
+    mug.object.position.add(new THREE.Vector3(0, 0, 1));
+    stowed.update();
+    const cast: THREE.Object3D[] = [];
+    mug.object.traverse((m) => ((m as THREE.Mesh).isMesh && m.castShadow ? cast.push(m) : 0));
+    expect(proxy).not.toBeNull();
+    expect(cast).toEqual([proxy]);
   });
 
   it('shows an item taken out of its cupboard', async () => {
