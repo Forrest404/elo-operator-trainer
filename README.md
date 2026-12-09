@@ -4,11 +4,15 @@ A practice simulator for driving the ELO robot. You drive the robot round a kitc
 bin and put the dishes in the sink, against the clock. It runs in a web browser, on a computer or in a
 Meta Quest headset.
 
+**Start here: https://elo-operator-trainer.vercel.app**
+
+That page opens the trainer in your browser, and shows how to run it with a headset.
+
 ## Launch page
 
-After installing (see "Run it on your own laptop"), `npm start` opens a page with a button for each way of
-running the trainer: headset on a cable, headset over Wi-Fi, this computer, or the web. Press `Ctrl + C` in
-the terminal to stop everything. The steps below do the same by hand.
+After installing (see "Run it on your own laptop"), `npm start` opens the same page on your computer,
+where each button starts the trainer: headset on a cable, headset over Wi-Fi, this computer, or the web.
+Press `Ctrl + C` in the terminal to stop everything. The steps below do the same by hand.
 
 There are three ways to use it. Pick one.
 

@@ -118,4 +118,33 @@ async function poll() {
   if (!document.hidden) await call('/api/status');
   setTimeout(poll, 1500);
 }
-poll();
+
+// On the public website there is no launcher to talk to: the web trainer is the way in, and the
+// other three buttons lead to their setup steps in the README.
+const REPO = 'https://github.com/Forrest404/elo-operator-trainer';
+const SETUP = {
+  cable: ['Set up the cable', `${REPO}#with-a-usb-cable-one-command`],
+  wifi: ['Set up Wi-Fi', `${REPO}#over-wi-fi-no-cable`],
+  computer: ['Install it', `${REPO}#2-run-it-on-your-own-laptop`],
+};
+function hosted() {
+  document.body.classList.add('hosted');
+  $('.chips').hidden = true;
+  const start = $('.actions .primary');
+  start.textContent = 'Open the trainer';
+  start.href = $('.card[data-mode="web"] a.btn').href;
+  $('#launch-sub').textContent = 'Open it in the web now. For a headset and the trigger motor, run it from your own computer.';
+  const note = $('#offline');
+  note.textContent = 'The first three run from the project on your own computer: install it once from GitHub, then run npm start in its folder.';
+  note.hidden = false;
+  for (const card of cards) {
+    const [label, href] = SETUP[card.dataset.mode];
+    const link = Object.assign(document.createElement('a'), { className: 'btn secondary go', href, target: '_blank', rel: 'noopener', textContent: label });
+    if (card.dataset.mode === 'cable') link.className = 'btn primary go';
+    $('.go', card).replaceWith(link);
+    $('.stop', card).remove();
+  }
+}
+
+if (['127.0.0.1', 'localhost'].includes(location.hostname)) poll();
+else hosted();

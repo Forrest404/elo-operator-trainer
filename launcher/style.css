@@ -166,3 +166,6 @@ code { font: .92em ui-monospace, SFMono-Regular, Menlo, monospace; background: v
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* the public copy: no launcher, so the note is information rather than a warning */
+.hosted .notice { border-color: var(--line); background: var(--surface); color: var(--muted); }
