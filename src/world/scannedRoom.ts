@@ -150,7 +150,13 @@ export function buildRoom(layout: RoomLayout, kitchen: THREE.Object3D): ScannedR
     c.updateMatrixWorld(true);
     box.setFromObject(c);
     const bottom = Number.isFinite(box.min.y) ? box.min.y : 0;
-    c.position.set(p.pos[0], p.pos[1] - bottom + 0.004, p.pos[2]);
+    // never inside the box under it (MuJoCo would throw it out): on the highest box top within reach below
+    const rest = layout.boxes.reduce((y, b) => {
+      const top = b.centre[1] + b.half[1];
+      const under = Math.abs(p.pos[0] - b.centre[0]) <= b.half[0] && Math.abs(p.pos[2] - b.centre[2]) <= b.half[2];
+      return under && top > y && top < p.pos[1] + 0.15 ? top : y;
+    }, p.pos[1]);
+    c.position.set(p.pos[0], rest - bottom + 0.004, p.pos[2]);
     root.add(c);
   });
   root.updateMatrixWorld(true);

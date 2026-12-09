@@ -391,6 +391,21 @@ def height_regions(top: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return out
 
 
+def box_tops(cols: Columns, boxes: list[Box]) -> np.ndarray:
+    """The top of the standing boxes over each cell (0 where there is none): what the physics will
+    actually have there, so things put on a surface sit exactly on its box."""
+    g = cols.grid
+    tops = np.zeros((g.nx, g.nz))
+    for b in boxes:
+        if not b.name.startswith("Solid"):
+            continue
+        i0, k0 = g.cell_of(b.centre[0] - b.half[0] + CELL / 2, b.centre[2] - b.half[2] + CELL / 2)
+        i1, k1 = g.cell_of(b.centre[0] + b.half[0] - CELL / 2, b.centre[2] + b.half[2] - CELL / 2)
+        top = b.centre[1] + b.half[1]
+        tops[i0:i1 + 1, k0:k1 + 1] = np.maximum(tops[i0:i1 + 1, k0:k1 + 1], top)
+    return tops
+
+
 def _box(g: Grid, i0, k0, i1, k1, bottom, top, name) -> Box:
     x0, z0 = g.x0 + i0 * CELL, g.z0 + k0 * CELL
     x1, z1 = g.x0 + i1 * CELL, g.z0 + k1 * CELL
@@ -413,10 +428,11 @@ class Spots:
 
 
 def place(cols: Columns, free: np.ndarray, robot_radius: float, reach: tuple[float, float],
-          arm_reach: float, n_surface: int = 8, n_floor: int = 3, seed: int = 0) -> Spots:
+          arm_reach: float, n_surface: int = 8, n_floor: int = 3, seed: int = 0, tops: np.ndarray | None = None) -> Spots:
     """Where the robot starts (the free floor with the most room round it), the way it faces (the
     nearest surface it can work at), a spot for the bin, and spots for objects: on surfaces at a
-    height the claw reaches, near floor the robot can stand on, away from edges."""
+    height the claw reaches, near floor the robot can stand on, away from edges. `tops` (box_tops) are
+    the surface heights to use; without it, the scan's own column tops."""
     g = cols.grid
     rng = np.random.default_rng(seed)
     clear = ndimage.distance_transform_edt(free) * CELL
@@ -429,7 +445,7 @@ def place(cols: Columns, free: np.ndarray, robot_radius: float, reach: tuple[flo
     # surfaces the claw can work at, from floor the robot can stand on
     stand = clear >= robot_radius + 0.03
     near_stand = ndimage.distance_transform_edt(~stand) * CELL <= arm_reach
-    top = cols.base_top
+    top = cols.base_top if tops is None else tops
     surf = (top >= reach[0]) & (top <= reach[1]) & ~free
     surf = ndimage.binary_erosion(surf, iterations=2)  # 8 cm from every edge
     ok = surf & near_stand

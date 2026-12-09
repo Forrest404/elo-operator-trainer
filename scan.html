@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Scan your room · ELO</title>
+    <meta name="theme-color" content="#1b1d21" />
+    <style>
+      :root { --orange: #F0561C; --green: #43C463; }
+      html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; overflow: hidden; }
+      video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      .panel { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; background: #1b1d21; text-align: center; }
+      .panel h1 { margin: 0 0 10px; font-size: 24px; }
+      .panel h1 b { color: var(--orange); }
+      .panel p { margin: 0 auto 12px; max-width: 420px; color: #ccc; line-height: 1.5; font-size: 16px; }
+      .btn { padding: 14px 40px; border: 0; border-radius: 999px; background: var(--orange); color: #fff; font: 600 18px system-ui, -apple-system, sans-serif; cursor: pointer; }
+      .btn:disabled { background: #444850; color: #9a9da3; }
+      .hud { position: fixed; left: 0; right: 0; bottom: 0; padding: 14px 18px calc(14px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 14px;
+             background: linear-gradient(transparent, rgba(0, 0, 0, 0.75)); }
+      .hud .count { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 2.5ch; }
+      .hud .tip { flex: 1; font-size: 14px; line-height: 1.35; color: #eee; }
+      .top { position: fixed; top: 0; left: 0; right: 0; padding: calc(10px + env(safe-area-inset-top)) 18px 10px; font-size: 15px; text-align: center;
+             background: linear-gradient(rgba(0, 0, 0, 0.7), transparent); }
+      .flash { position: fixed; inset: 0; border: 6px solid var(--green); opacity: 0; pointer-events: none; transition: opacity 0.25s; }
+      .flash.on { opacity: 0.8; transition: none; }
+      .warn { color: #ffcf8a; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div class="panel" id="intro">
+      <div>
+        <h1><b>ELO</b> Scan your room</h1>
+        <p>Hold the phone <b>sideways at chest height</b> and walk slowly round the room. Point it at the floor, the walls and the worktops as you go.</p>
+        <p>Clear big things off the worktops first if you can: the robot cannot move anything that is part of the scan.</p>
+        <button class="btn" id="start">Start</button>
+        <p class="warn" id="intro-msg"></p>
+      </div>
+    </div>
+    <video id="video" playsinline muted hidden></video>
+    <div class="top" id="top" hidden>Walk slowly round the room · keep the phone at chest height</div>
+    <div class="flash" id="flash"></div>
+    <div class="hud" id="hud" hidden>
+      <div class="count" id="count">0</div>
+      <div class="tip" id="tip">photos · keep going</div>
+      <button class="btn" id="finish" disabled>Finish</button>
+    </div>
+    <div class="panel" id="end" hidden>
+      <div>
+        <h1 id="end-title">Done</h1>
+        <p id="end-msg">Look at your computer: your room is being built.</p>
+      </div>
+    </div>
+    <script type="module" src="/src/roomscan/scanPage.ts"></script>
+  </body>
+</html>

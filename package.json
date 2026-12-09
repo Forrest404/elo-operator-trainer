@@ -18,7 +18,9 @@
     "robot:describe": "node tools/cad/build_description.mjs",
     "robot:visual": "node tools/cad/build_visual.mjs",
     "dev:local": "vite --mode laptop --port 5174 --strictPort",
-    "preview:local": "vite preview --mode laptop --port 4174 --strictPort"
+    "preview:local": "vite preview --mode laptop --port 4174 --strictPort",
+    "room": "vite build && node roomscan/server.mjs",
+    "room:local": "vite build && node roomscan/server.mjs --local"
   },
   "dependencies": {
     "@mujoco/mujoco": "^4.0.1",

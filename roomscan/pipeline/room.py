@@ -78,7 +78,8 @@ def build_layout(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, photos
     cols = G.columns(p)
     free = G.free_floor(cols)
     boxes = G.boxes_for_physics(cols, free)
-    spots = G.place(cols, free, ROBOT_RADIUS, REACH, ARM_REACH, n_surface=10, n_floor=5, seed=seed)
+    spots = G.place(cols, free, ROBOT_RADIUS, REACH, ARM_REACH, n_surface=10, n_floor=5, seed=seed,
+                    tops=G.box_tops(cols, boxes))
     if not spots.surface:
         notes.append("no surface at claw height was found: the trash starts on the floor")
 

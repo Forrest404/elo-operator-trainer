@@ -132,7 +132,7 @@ export default defineConfig(({ command, mode }) => {
     target: 'es2022',
     chunkSizeWarningLimit: 4000,
     // bench.html: how fast the physics runs on the device that opens it
-    rollupOptions: { input: { main: 'index.html', bench: 'bench.html' } },
+    rollupOptions: { input: { main: 'index.html', bench: 'bench.html', room: 'room.html', scan: 'scan.html' } },
   },
   optimizeDeps: { exclude: ['@mujoco/mujoco'] },
   test: { environment: 'node', testTimeout: 30000 },

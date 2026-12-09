@@ -94,6 +94,16 @@ describe('a scanned room', () => {
     expect(room.half.z).toBeCloseTo(1.75, 5);
   });
 
+  it('lifts an item that would start inside the box under it onto the box', () => {
+    const l = copy();
+    l.props = [{ label: 'Soda can', pos: [1.3, 0.86, 0.3] }]; // the worktop's top is 0.9
+    const room = buildRoom(parseLayout(l), kitchen);
+    const can = readSceneMeta(room.root).props[0];
+    const bottom = new THREE.Box3().setFromObject(can.root).min.y;
+    expect(bottom).toBeGreaterThanOrEqual(0.9);
+    expect(bottom).toBeLessThan(0.91);
+  });
+
   it('is a world MuJoCo builds; the robot stands at the spawn and nothing falls through', async () => {
     const room = buildRoom(parseLayout(copy()), kitchen);
     const meta = readSceneMeta(room.root);

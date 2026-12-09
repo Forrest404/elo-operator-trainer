@@ -64,7 +64,7 @@ def test_bin_and_props(built):
     for p in layout["props"]:
         x, y, z = p["pos"]
         on = box_top_at(layout, x, z)
-        assert y == pytest.approx(on, abs=0.05), p
+        assert y == pytest.approx(on, abs=0.002), p  # exactly on the box: inside it, MuJoCo throws it out
         assert math.hypot(x - bx, z - bz) > 0.3
 
 
