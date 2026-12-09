@@ -37,7 +37,8 @@ export const GRIPPER = {
   // the sub-assembly whose placement is the frame the pivots are drawn in
   frame: 'STS32155 <1>:1',
   cam: {
-    parts: ['Cam:1', 'STS32155 <1>:1+drive_palonier:1', 'STS32155 <1>:1+passive_palonier:1'],
+    // the pins joining the driving rods to the cam turn with the cam
+    parts: ['Cam:1', 'STS32155 <1>:1+drive_palonier:1', 'STS32155 <1>:1+passive_palonier:1', 'M2 binding screw - 10mm:3', 'M2 binding screw - 10mm:4'],
     pivot: 'autorig_cam_to_motor_frame',
     horn: 'STS32155 <1>:1+drive_palonier:1',
   },
@@ -47,10 +48,12 @@ export const GRIPPER = {
   fitTolerance: 0.025,
   // the bodies that make a fingertip (its screws are left out when measuring the gripping face)
   tipParts: ['Tip_Support', 'Distal_Shell', 'Removable_Tip'],
+  // each jaw's screws go with it: the pin joining its driving rod to its inner rod, and the two
+  // hinge pins of its fingertip (left with the frame, they stay put while the claw closes)
   jaws: {
     u: {
-      rod: ['Internal_Rod:1', 'External_Rod:2', 'Driving_Rod:1'],
-      pad: ['Distal_Rod:1', 'Tip <2>:1', 'STD00333_plast_tcb_torx_2.5x8:14', 'STD00333_plast_tcb_torx_2.5x8:16'],
+      rod: ['Internal_Rod:1', 'External_Rod:2', 'Driving_Rod:1', 'M2 binding screw - 10mm:1'],
+      pad: ['Distal_Rod:1', 'Tip <2>:1', 'STD00333_plast_tcb_torx_2.5x8:14', 'STD00333_plast_tcb_torx_2.5x8:16', 'M2 binding screw - 16mm:1', 'M2 binding screw - 20mm:3'],
       tip: 'Tip <2>:1',
       rodPivot: 'autorig_upper_internal_to_frame',
       padPivot: 'autorig_upper_internal_to_distal',
@@ -58,8 +61,8 @@ export const GRIPPER = {
       camPin: 'autorig_upper_drive_to_cam',
     },
     l: {
-      rod: ['Internal_Rod:2', 'External_Rod:1', 'Driving_Rod:2'],
-      pad: ['Distal_Rod:2', 'Tip <1>:1', 'STD00333_plast_tcb_torx_2.5x8:7', 'STD00333_plast_tcb_torx_2.5x8:8'],
+      rod: ['Internal_Rod:2', 'External_Rod:1', 'Driving_Rod:2', 'M2 binding screw - 10mm:2'],
+      pad: ['Distal_Rod:2', 'Tip <1>:1', 'STD00333_plast_tcb_torx_2.5x8:7', 'STD00333_plast_tcb_torx_2.5x8:8', 'M2 binding screw - 16mm:2', 'M2 binding screw - 20mm:6'],
       tip: 'Tip <1>:1',
       rodPivot: 'autorig_lower_internal_to_frame',
       padPivot: 'autorig_lower_internal_to_distal',

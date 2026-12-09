@@ -57,6 +57,22 @@ describe('the drawn robot', () => {
     }
   });
 
+  it("draws a claw's moving parts on its fingers, not left behind on the frame (the hinge screws)", () => {
+    // nothing of the claw's frame (link 7) is drawn round a fingertip's hinge: what is there turns with the finger
+    for (const j of ELO.joints.filter((j) => /_pad_/.test(j.child))) {
+      const side = j.child[0];
+      const mesh = model.getObjectByName(`VIS_${side}_link7`) as THREE.Mesh;
+      const pos = mesh.geometry.getAttribute('position');
+      const v = new THREE.Vector3();
+      let near = 0;
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        if (Math.hypot(v.x - j.pos[0], v.y - j.pos[1]) < 0.006) near++; // the hinge turns about z
+      }
+      expect(near, j.child).toBe(0);
+    }
+  });
+
   it('marks the hands and the camera', () => {
     for (const side of ['L', 'R'] as const) {
       expect(off(at(`TCP_${side}`), ELO.arms[side].tcp)).toBeLessThan(0.0005);
