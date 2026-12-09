@@ -69,6 +69,7 @@ h1 { font-size: clamp(36px, 5.6vw, 64px); letter-spacing: -.025em; max-width: 15
 /* sections */
 .run, .drill { padding-block: 72px; }
 .run { border-top: 1px solid var(--line); padding-bottom: 0; } /* the last row's line closes it */
+.experimental { border-top: 0; }
 .section-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 8px 48px; align-items: baseline; }
 .section-head h2 { font-size: clamp(26px, 3vw, 34px); letter-spacing: -.02em; }
 .section-head p { color: var(--muted); max-width: 60ch; }

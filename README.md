@@ -12,6 +12,7 @@ That page opens the trainer in your browser, and shows how to run it with a head
 
 After installing (see "Run it on your own laptop"), `npm start` opens the same page on your computer,
 where each button starts the trainer: headset on a cable, headset over Wi-Fi, this computer, or the web.
+Under **Experimental**, another button opens the room scanner (see "Build your own space").
 Press `Ctrl + C` in the terminal to stop everything. The steps below do the same by hand.
 
 There are three ways to use it. Pick one.
@@ -126,6 +127,8 @@ nothing changes: the trainer prints one line saying it was not found and carries
 
 ## 4. Build your own space (scan a room with your phone)
 
+*Experimental: it may change, and cluttered or dark rooms may not come out.*
+
 Film a room with your phone and drive the robot round it. This runs on a Mac with Apple silicon
 (about 16 GB of memory free), because your computer builds the room from the photos.
 
@@ -142,11 +145,11 @@ The 3D model's weights (about 5 GB) download the first time the scanner starts.
 
 Then, every time:
 
-1. Run:
+1. Run `npm start` and press **Open the room scanner** under Experimental, or run:
    ```bash
    npm run room
    ```
-2. Open http://localhost:8790/room.html on this computer. It shows a QR code. The scanner loads the 3D
+2. The page http://localhost:8790/room.html opens on this computer (or open it yourself). It shows a QR code. The scanner loads the 3D
    model when it starts (about a minute) and keeps it loaded, using about 5 GB of memory, until you stop
    it with Ctrl-C.
 3. Scan the code with your phone's camera and open the link. Press **Start**, hold the phone sideways at

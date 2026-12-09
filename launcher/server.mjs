@@ -16,15 +16,19 @@ const PORT = Number(process.env.LAUNCH_PORT) || 8760;
 const WEB_URL = 'https://elo-kitchen-trainer.vercel.app';
 const HAPTICS_DIR = process.env.ELO_HAPTICS_DIR || join(ROOT, '..', 'quest-haptics');
 const HAPTICS_URL = process.env.ELO_HAPTICS_URL || 'http://127.0.0.1:8740';
+const ROOM_PORT = Number(process.env.ROOM_PORT) || 8790;
+const ROOMSCAN = process.env.ELO_ROOMSCAN || join(os.homedir(), '.cache', 'elo-roomscan');
 const WIN = process.platform === 'win32';
 const say = (s) => console.log(`[launch] ${s}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** The three ways this computer can run the trainer. Each is one of the project's Vite modes. */
+/** The three ways this computer can run the trainer, each one of the project's Vite modes, and the
+ * experimental room scanner (roomscan/server.mjs, as `npm run room`). */
 const MODES = {
   cable: { vite: ['--mode', 'questusb', '--host', '127.0.0.1'], port: 5174, tls: false, physics: true },
   wifi: { vite: ['--mode', 'quest', '--host'], port: 5173, tls: true, physics: true },
   computer: { vite: ['--mode', 'laptop'], port: 5176, tls: false, physics: false },
+  room: { port: ROOM_PORT, tls: false, physics: false, scanner: true },
 };
 
 /** state: idle | starting | waiting (for the headset) | running | error */
@@ -121,19 +125,20 @@ async function launch(name) {
   const r = runs[name];
   if (r.state === 'starting' || r.state === 'waiting') return;
   if (r.state === 'running') {
-    if (name === 'computer') openHere(r.url);
+    if (name === 'computer' || name === 'room') openHere(r.url);
     if (name === 'cable') r.serial = null; // open it in the headset again
     return;
   }
   const mine = ++r.run;
   const stale = () => mine !== r.run;
-  Object.assign(r, { state: 'starting', message: 'Starting the trainer…', url: '', serial: null });
+  Object.assign(r, { state: 'starting', message: m.scanner ? 'Starting the room scanner…' : 'Starting the trainer…', url: '', serial: null });
 
   const fail = (message) => {
     if (stale()) return;
     r.child?.kill();
     Object.assign(r, { state: 'error', message, child: null });
   };
+  if (m.scanner) return launchScanner(r, stale, fail);
 
   let address = null;
   if (name === 'wifi') {
@@ -176,6 +181,64 @@ async function launch(name) {
     watchCable(mine);
   }
   say(`${name}: ${r.url}`);
+}
+
+/** What is on the room scanner's port: nothing, the scanner, or something else. */
+async function scannerThere() {
+  const page = await fetchText(`http://127.0.0.1:${ROOM_PORT}/room.html`);
+  if (!page) return 'nothing';
+  return page.text.includes('Build your own space') ? 'scanner' : 'other';
+}
+
+/** The experimental room scanner: builds the pages, then runs roomscan/server.mjs, which loads the 3D
+ * model and opens a public link for the phone. Mac with Apple silicon only (the model runs on its GPU). */
+async function launchScanner(r, stale, fail) {
+  const there = await scannerThere();
+  if (stale()) return;
+  if (there === 'other') return fail(`Port ${ROOM_PORT} is being used by another program. Close it and try again.`);
+  if (there === 'nothing') {
+    if (process.platform !== 'darwin' || process.arch !== 'arm64') return fail('The room scanner needs a Mac with Apple silicon.');
+    if (!existsSync(join(ROOMSCAN, 'venv', 'bin', 'python'))) {
+      return fail('The room scanner needs a one-time setup first: see “Build your own space” in the README.');
+    }
+    const vite = join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
+    if (!existsSync(vite)) return fail('The trainer is not installed yet. Run "npm install" once, then try again.');
+
+    r.message = 'Preparing the pages…';
+    const build = spawn(process.execPath, [vite, 'build', '--logLevel', 'error'], { cwd: ROOT, stdio: 'ignore' });
+    r.child = build;
+    const built = await new Promise((done) => { build.on('exit', (code) => done(code === 0)); build.on('error', () => done(false)); });
+    if (stale() || r.child !== build) return;
+    r.child = null;
+    if (!built) return fail('Could not prepare the pages. Run "npm run build" in a terminal to see why.');
+
+    r.message = 'Opening a link for your phone…';
+    const child = spawn(process.execPath, [join(ROOT, 'roomscan', 'server.mjs')], {
+      cwd: ROOT, env: { ...process.env, PORT: String(ROOM_PORT), ELO_ROOMSCAN: ROOMSCAN }, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    r.child = child;
+    let said = '';
+    const hear = (d) => { said = (said + d).slice(-4000); };
+    child.stdout.on('data', hear);
+    child.stderr.on('data', hear);
+    child.on('exit', () => {
+      if (stale() || r.child !== child) return;
+      r.child = null;
+      const why = /cloudflared is not installed/.test(said) ? 'The phone link needs cloudflared: run "brew install cloudflared", then try again.'
+        : 'The room scanner stopped unexpectedly. Try again.';
+      Object.assign(r, { state: 'error', message: why });
+    });
+    for (let i = 0; i < 120 && !said.includes('Room scanner ready'); i++) {
+      if (stale() || r.child !== child) return;
+      await sleep(500);
+    }
+    if (!said.includes('Room scanner ready')) return fail('The room scanner did not start. Try again.');
+  }
+  if (stale()) return;
+  r.url = `http://localhost:${ROOM_PORT}/room.html`;
+  Object.assign(r, { state: 'running', message: 'Running. Scan the code on the page with your phone. The first time, the 3D model takes a few minutes to download.' });
+  openHere(r.url);
+  say(`room: ${r.url}`);
 }
 
 /** Keep the headset linked while the cable mode runs, including after the cable is pulled and put back. */

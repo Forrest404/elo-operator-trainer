@@ -25,7 +25,7 @@ function chip(id, [tone, text]) {
   if (el.textContent !== text) el.textContent = text; // only speak up when it changes
 }
 
-const AGAIN = { cable: 'Open in headset again', computer: 'Open again' };
+const AGAIN = { cable: 'Open in headset again', computer: 'Open again', room: 'Open again' };
 
 function render(s) {
   $('#offline').hidden = true;
@@ -119,12 +119,13 @@ async function poll() {
 }
 
 // On the public website there is no launcher to talk to: the web trainer is the way in, and the
-// other three buttons lead to their setup steps in the README.
+// other buttons (the room scanner's too) lead to their setup steps in the README.
 const REPO = 'https://github.com/Forrest404/elo-operator-trainer';
 const SETUP = {
   cable: ['How to set it up', `${REPO}#with-a-usb-cable-one-command`],
   wifi: ['How to set it up', `${REPO}#over-wi-fi-no-cable`],
   computer: ['How to install it', `${REPO}#2-run-it-on-your-own-laptop`],
+  room: ['How to set it up', `${REPO}#4-build-your-own-space-scan-a-room-with-your-phone`],
 };
 function hosted() {
   document.body.classList.add('hosted');
