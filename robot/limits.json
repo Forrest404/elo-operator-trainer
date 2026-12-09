@@ -1,0 +1,243 @@
+{
+ "joints": {
+  "hip": {
+   "range": [
+    -2.1863,
+    1.3657
+   ],
+   "degrees": [
+    -125.3,
+    78.3
+   ],
+   "stop": [
+    "torso_joiner:1 / Body1 (torso) meets m6_25:1 / Body1 (lift2)",
+    "torso_joiner:1 / Body1 (torso) meets m6_25:2 / Body1 (lift2)"
+   ]
+  },
+  "pan": {
+   "range": [
+    -1.5708,
+    1.5708
+   ],
+   "degrees": [
+    -90.0,
+    90.0
+   ],
+   "stop": [
+    "no stop in the CAD; the view limit the trainer already used",
+    "no stop in the CAD; the view limit the trainer already used"
+   ]
+  },
+  "tilt": {
+   "range": [
+    -0.6981,
+    0.6109
+   ],
+   "degrees": [
+    -40.0,
+    35.0
+   ],
+   "stop": [
+    "no stop in the CAD (the face turns inside the head shell); the view limit the trainer already used",
+    "no stop in the CAD (the face turns inside the head shell); the view limit the trainer already used"
+   ]
+  },
+  "L_j1": {
+   "range": [
+    -2.7549,
+    2.7549
+   ],
+   "degrees": [
+    -157.8,
+    157.8
+   ],
+   "stop": [
+    "as R_j1: the left shoulder is drawn sitting on its stop in the CAD pose; the right has the CAD's own limits",
+    "as R_j1: the left shoulder is drawn sitting on its stop in the CAD pose; the right has the CAD's own limits"
+   ]
+  },
+  "L_j2": {
+   "range": [
+    -0.0256,
+    2.264
+   ],
+   "degrees": [
+    -1.5,
+    129.7
+   ],
+   "stop": [
+    "as R_j2: the left shoulder shell is an older one-piece copy that blocks the arm at 22 degrees",
+    "as R_j2: the left shoulder shell is an older one-piece copy that blocks the arm at 22 degrees"
+   ]
+  },
+  "L_j3": {
+   "range": [
+    -3.1416,
+    1.1866
+   ],
+   "degrees": [
+    -180.0,
+    68.0
+   ],
+   "stop": [
+    "nothing in half a turn",
+    "SEM_link3:1 / Body1 (L_link3) meets SEM_link2-bearing_mount_v2:1 / Body11 (L_link2)"
+   ]
+  },
+  "L_j4": {
+   "range": [
+    -1.9703,
+    1.954
+   ],
+   "degrees": [
+    -112.9,
+    112.0
+   ],
+   "stop": [
+    "L4 shells:1 / Body4 (L_link4) meets L3_shells_v3:1 / Body1 (L_link3)",
+    "L4 shells:1 / Body4 (L_link4) meets L3_shells_v3:1 / Body10 (L_link3)"
+   ]
+  },
+  "L_j5": {
+   "range": [
+    -2.75,
+    2.7533
+   ],
+   "degrees": [
+    -157.6,
+    157.8
+   ],
+   "stop": [
+    "as R_j5: the left forearm is drawn sitting on its stop in the CAD pose",
+    "as R_j5: the left forearm is drawn sitting on its stop in the CAD pose"
+   ]
+  },
+  "L_j6": {
+   "range": [
+    -1.3052,
+    1.2438
+   ],
+   "degrees": [
+    -74.8,
+    71.3
+   ],
+   "stop": [
+    "PRT0002:1 / Body1 (L_link6) meets L5 fixed:1 / Body1 (L_link5)",
+    "PRT0001:1 / Body1 (L_link6) meets L5 fixed:1 / Body1 (L_link5)"
+   ]
+  },
+  "L_j7": {
+   "range": [
+    -0.8642,
+    0.8642
+   ],
+   "degrees": [
+    -49.5,
+    49.5
+   ],
+   "stop": [
+    "link 7_gripper:2 / Body1 (L_link7) meets M2 x 4 socket cap screw - L6 motor mounting:1 / M2 x 4 socket cap screw (L_link6)",
+    "link 7_gripper:2 / Body1 (L_link7) meets M2 x 4 socket cap screw - L6 motor mounting:2 / M2 x 4 socket cap screw (L_link6)"
+   ]
+  },
+  "R_j1": {
+   "range": [
+    -2.7549,
+    2.7549
+   ],
+   "degrees": [
+    -157.8,
+    157.8
+   ],
+   "stop": [
+    "SEM_shoulder_bearing_spacer:1 / Body43 (R_link1) meets Link 0 bearing Mount:1 / Body1 (torso)",
+    "SEM_shoulder_bearing_spacer:1 / Body43 (R_link1) meets Link 0 bearing Mount:1 / Body1 (torso)"
+   ]
+  },
+  "R_j2": {
+   "range": [
+    -0.0256,
+    2.264
+   ],
+   "degrees": [
+    -1.5,
+    129.7
+   ],
+   "stop": [
+    "L2R Front:1 / Body1 (R_link2) meets L1R Lower:1 / Body1 (R_link1)",
+    "L2R Rear:1 / Body1 (R_link2) meets L1R Upper:1 / Body1 (R_link1)"
+   ]
+  },
+  "R_j3": {
+   "range": [
+    -3.1416,
+    1.1866
+   ],
+   "degrees": [
+    -180.0,
+    68.0
+   ],
+   "stop": [
+    "nothing in half a turn",
+    "SEM_link3:1 / Body1 (R_link3) meets SEM_link2-bearing_mount_v2:1 / Body11 (R_link2)"
+   ]
+  },
+  "R_j4": {
+   "range": [
+    -1.954,
+    1.9703
+   ],
+   "degrees": [
+    -112.0,
+    112.9
+   ],
+   "stop": [
+    "L4 shells:1 / Body4 (R_link4) meets L3_shells_v3:1 / Body10 (R_link3)",
+    "L4 shells:1 / Body4 (R_link4) meets L3_shells_v3:1 / Body1 (R_link3)"
+   ]
+  },
+  "R_j5": {
+   "range": [
+    -2.7533,
+    2.75
+   ],
+   "degrees": [
+    -157.7,
+    157.6
+   ],
+   "stop": [
+    "L5 fixed:1 / Body1 (R_link5) meets SEM_link_4_bearing_mount:1 / Body4 (R_link4)",
+    "L5 fixed:1 / Body1 (R_link5) meets SEM_link_4_bearing_mount:1 / Body4 (R_link4)"
+   ]
+  },
+  "R_j6": {
+   "range": [
+    -1.2954,
+    1.2479
+   ],
+   "degrees": [
+    -74.2,
+    71.5
+   ],
+   "stop": [
+    "PRT0001:1 / Body1 (R_link6) meets L5 fixed:1 / Body1 (R_link5)",
+    "PRT0002:1 / Body1 (R_link6) meets L5 fixed:1 / Body1 (R_link5)"
+   ]
+  },
+  "R_j7": {
+   "range": [
+    -0.8642,
+    0.8642
+   ],
+   "degrees": [
+    -49.5,
+    49.5
+   ],
+   "stop": [
+    "link 7_gripper:1 / Body1 (R_link7) meets M2 x 4 socket cap screw - L6 motor mounting:1 / M2 x 4 socket cap screw (R_link6)",
+    "link 7_gripper:1 / Body1 (R_link7) meets M2 x 4 socket cap screw - L6 motor mounting:2 / M2 x 4 socket cap screw (R_link6)"
+   ]
+  }
+ },
+ "note": "How far each joint turns from the CAD pose (radians). Worked out by tools/cad/limits.py: the joint is turned until parts meet, then backed off 2 degrees; `stop` says what met. Edit a range here to override it, then run `npm run robot:describe`."
+}

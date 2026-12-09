@@ -104,10 +104,10 @@ export default defineConfig(({ command, mode }) => {
   build: {
     target: 'es2022',
     chunkSizeWarningLimit: 4000,
-    // bench.html: temporary MuJoCo speed check for the Quest (Phase 0)
+    // bench.html: how fast the physics runs on the device that opens it
     rollupOptions: { input: { main: 'index.html', bench: 'bench.html' } },
   },
-  optimizeDeps: { exclude: ['@dimforge/rapier3d-compat', '@mujoco/mujoco'] },
+  optimizeDeps: { exclude: ['@mujoco/mujoco'] },
   test: { environment: 'node', testTimeout: 30000 },
   };
 });

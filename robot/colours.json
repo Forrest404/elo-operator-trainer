@@ -1,0 +1,17 @@
+{
+  "note": "Colour of each CAD appearance, sRGB 0-255. 'cad' = read from the appearance in the CAD; 'estimate' = the CAD gives a material look, not a plain colour, so this is a guess at how it reads. Appearances named Opaque(r,g,b) carry their own colour and are not listed.",
+  "appearances": {
+    "ELO Dark Grey": { "rgb": [59, 59, 63], "from": "cad" },
+    "ELO Orange": { "rgb": [248, 135, 1], "from": "cad" },
+    "ELO Light Grey": { "rgb": [234, 234, 234], "from": "cad" },
+    "ELO Metal": { "rgb": [160, 160, 160], "from": "cad" },
+    "ELO Shell Light Grey": { "rgb": [234, 234, 234], "from": "estimate" },
+    "ELO Torso Light Grey": { "rgb": [234, 234, 234], "from": "estimate" },
+    "ELO Lettering Orange": { "rgb": [248, 135, 1], "from": "estimate" },
+    "ABS (White)": { "rgb": [240, 240, 238], "from": "estimate" },
+    "Steel - Satin": { "rgb": [150, 152, 156], "from": "estimate" },
+    "Aluminum - Satin": { "rgb": [200, 202, 205], "from": "estimate" },
+    "Motor housings - black": { "rgb": [28, 28, 30], "from": "estimate" },
+    "Coating - Black Oxide": { "rgb": [32, 32, 34], "from": "estimate" }
+  }
+}

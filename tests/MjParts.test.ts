@@ -188,15 +188,13 @@ describe('Kitchen doors and drawers (MuJoCo)', () => {
         robot.postStep();
       }
     };
-    const world = (name: string) => robot.j[name].getWorldPosition(new THREE.Vector3());
     drive(0.3);
-    robot.root.updateMatrixWorld(true);
-    const clawOffset = world('TCP_R').sub(world('JNT_WristYaw_R'));
+    /** from the wrist to the point between the fingertips, in the room */
+    const clawOffset = robot.tcp('R').sub(robot.wristInCarriage('R').pos.clone().applyMatrix4(robot.carriageMatrix()));
     const quat = robot.wristInCarriage('R').quat.clone();
     /** move the claw's centre to p (world) in a straight line over `seconds`, the hand kept level */
     const clawTo = (p: THREE.Vector3, seconds: number, gripR = 0) => {
       const from = robot.targets.wristPos.R?.clone() ?? robot.wristInCarriage('R').pos.clone();
-      robot.root.updateMatrixWorld(true);
       const to = p.clone().sub(clawOffset).applyMatrix4(robot.carriageMatrix().invert());
       const n = Math.round(seconds / 0.02);
       for (let k = 1; k <= n; k++) {
@@ -210,9 +208,8 @@ describe('Kitchen doors and drawers (MuJoCo)', () => {
     clawTo(handle.clone().add(new THREE.Vector3(0, 0, -0.012)), 0.8); // around it
     drive(1.0, { gripR: 1 }); // squeeze
     drive(2.0, { gripR: 1, forward: -0.35, strafe: 0.12 }); // back up (drifting right with the door's swing)
-    robot.root.updateMatrixWorld(true);
     expect(deg(door.q)).toBeGreaterThan(20);
-    expect(world('TCP_R').distanceTo(door.handleWorld()), 'the handle slipped out of the claw').toBeLessThan(0.05);
+    expect(robot.tcp('R').distanceTo(door.handleWorld()), 'the handle slipped out of the claw').toBeLessThan(0.05);
     expect(robot.engaged.R, 'the arm paused (it took the door for an obstacle)').toBe(true);
   });
 });

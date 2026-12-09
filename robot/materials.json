@@ -1,0 +1,47 @@
+{
+  "note": "What each CAD part is made of, since the CAD has everything set to steel. Printed parts are weighed as walls plus infill; metal parts as solid; bought-in parts by their maker's weight. Edit here and run `npm run robot:describe`.",
+  "densities_g_cm3": {
+    "aluminium": 2.7,
+    "steel": 7.85,
+    "pla": 1.24,
+    "plastic": 1.15,
+    "board": 1.85
+  },
+  "print": { "wall_mm": 1.2, "infill": 0.2, "material": "pla" },
+  "appearances": {
+    "ELO Light Grey": "print",
+    "ELO Orange": "print",
+    "ELO Dark Grey": "print",
+    "ELO Shell Light Grey": "print",
+    "ELO Torso Light Grey": "print",
+    "ELO Lettering Orange": "print",
+    "Opaque(230,230,230)": "print",
+    "ELO Metal": "aluminium",
+    "Aluminum - Satin": "aluminium",
+    "Steel - Satin": "steel",
+    "Coating - Black Oxide": "steel",
+    "Opaque(130,130,150)": "steel"
+  },
+  "fallback": "plastic",
+  "parts": [
+    { "match": "DAMIAO_DM_J8009P", "motor": "DM-J8009P-2EC" },
+    { "match": "GIM8108-8", "motor": "GIM8108-8" },
+    { "match": "SM-105-bl", "motor": "SM-105BL" },
+    { "match": "sm8512bl", "motor": "SM8512BL" },
+    { "match": "st-3250m", "motor": "STS3250" },
+    { "match": "ST3215", "motor": "STS3215" },
+    { "match": "STS32155", "motor": "STS3215" },
+    { "match": "STS3032", "motor": "STS3032" },
+    { "match": "lift_stage_0", "mass_kg": 2.6, "why": "outer tube plus the column's motor, gearbox and screw: the larger share of the 5 kg estimate" },
+    { "match": "lift_stage_1", "mass_kg": 1.15, "why": "middle tube and its share of the screw" },
+    { "match": "lift_stage_2", "mass_kg": 1.25, "why": "inner tube, top plate and its share of the screw" },
+    { "match": "Mono_Enclosed_Speaker", "mass_kg": 0.05, "why": "estimate for a small enclosed 5 W speaker" },
+    { "match": "ReSpeakerLite", "mass_kg": 0.02, "why": "estimate for the microphone board with its XIAO module" },
+    { "match": "modded_camera", "mass_kg": 0.03, "why": "estimate for the stereo camera board" },
+    { "match": "Wheel hub 2", "material": "print", "why": "drawn as steel; the rough wheels are printed" },
+    { "match": "Pincopen camera mount", "material": "print", "why": "drawn as steel; a printed bracket" }
+  ],
+  "hidden_but_weighed": [
+    { "match": "base_v3_assembly:1+battery:1", "link": "base", "mass_kg": 0.9, "why": "the battery is switched off in the CAD view but rides in the base" }
+  ]
+}

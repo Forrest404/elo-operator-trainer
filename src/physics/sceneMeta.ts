@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 
 /**
- * Engine-neutral reading of the physics metadata authored in Blender (see blender/build_kitchen.py):
+ * Reading of the physics metadata authored in Blender (see blender/build_kitchen.py):
  *  - COL_* empties carry a collision shape in their extras (box / cyl / ball) plus friction & restitution,
  *  - objects with extras.body === 'dynamic' are props (mass, label, kind, friction),
  *  - PART_* empties are moving parts (doors, drawers): extras.joint = 'hinge' | 'slide' with axis, range,
  *    mass, damping, frictionloss and a catch; their COL_* children move with them,
  *  - ZONE_* empties are task zones, SPAWN_Robot is the robot's start.
- * Both physics back ends (Rapier, MuJoCo) build their worlds from this.
+ * The MuJoCo world, and the headset's picture of it, are built from this.
  */
 
 export type ShapeKind = 'box' | 'cyl' | 'ball';

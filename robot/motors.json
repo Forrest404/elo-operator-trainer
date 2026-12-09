@@ -1,0 +1,159 @@
+{
+  "note": "Every motor on the robot, as the makers publish it. Torques are at the output shaft. Edit a number here and run `npm run robot:describe` to rebuild the simulated robot. Entries listed under `estimated` are not published and are estimates.",
+  "supply_volts": { "hip": 24, "arms": 12, "neck_tilt": 6 },
+  "motors": {
+    "DM-J8009P-2EC": {
+      "maker": "Damiao",
+      "where": "hip",
+      "drive": "current",
+      "gear": 9,
+      "stall_torque_nm": 40,
+      "rated_torque_nm": 20,
+      "no_load_rpm": 160,
+      "at_volts": 24,
+      "mass_kg": 0.896,
+      "armature_kgm2": 0.012,
+      "friction_nm": 0.25,
+      "travel_deg": null,
+      "estimated": ["armature_kgm2", "friction_nm"],
+      "sources": [
+        "https://aifitlab-wiki.super.site/damiao-docs/dm-j8009-2ec-motor-instruction-manual",
+        "https://store.foxtech.com/dm-j8009p-2ec-mit-driven-brushless-servo-joint-motor-with-dual-encoders-amp-gear-reduction-for-robotic-arms-actuator-for-robot",
+        "https://openelab.com/products/damiao-brushless-servo-dm-j8009p"
+      ]
+    },
+    "GIM8108-8": {
+      "maker": "SteadyWin",
+      "where": "arm joint 1 (shoulder, in the torso)",
+      "drive": "current",
+      "gear": 8,
+      "stall_torque_nm": 22,
+      "rated_torque_nm": 7.5,
+      "no_load_rpm": 70,
+      "at_volts": 12,
+      "mass_kg": 0.378,
+      "armature_kgm2": 0.01,
+      "friction_nm": 0.15,
+      "travel_deg": null,
+      "estimated": ["no_load_rpm", "armature_kgm2", "friction_nm"],
+      "comment": "Peak torque is the 48 V listing. Speed at 12 V is worked out from 5.7 to 6.7 rpm per volt; the 24 V winding would be about twice as fast.",
+      "sources": [
+        "https://openelab.com/products/steadywin-gim8108-8-gearmotor-robotics",
+        "https://rcdrone.top/products/steadywin-gim8108-8-planetary-reducer-servo-motor",
+        "https://aifitlab.com/products/steadywin-gim8108-8-planetary-reducer-servo-motor"
+      ]
+    },
+    "SM-105BL": {
+      "maker": "Feetech",
+      "where": "arm joints 2 and 4",
+      "drive": "voltage",
+      "gear": null,
+      "stall_torque_nm": 14.7,
+      "rated_torque_nm": 4.9,
+      "no_load_rpm": 60,
+      "at_volts": 12,
+      "mass_kg": 0.2,
+      "armature_kgm2": 0.04,
+      "friction_nm": 0.6,
+      "travel_deg": 360,
+      "estimated": ["armature_kgm2", "friction_nm"],
+      "sources": [
+        "https://lxrcmodel.com/product/feetech-sm105bl-12v-150kg-brushless-motor-dual-axis-rs485-serial-bus-smart-servo-for-industrial-robotics/",
+        "https://aifitlab.com/products/feetech-sm105b-servo-motor",
+        "https://www.feetechrc.com/en/sms_rs485_series%20servo.html"
+      ]
+    },
+    "SM8512BL": {
+      "maker": "Feetech",
+      "where": "arm joint 3 and the three wheels",
+      "drive": "voltage",
+      "gear": 254,
+      "stall_torque_nm": 8.3,
+      "rated_torque_nm": 2.7,
+      "no_load_rpm": 60,
+      "at_volts": 12,
+      "mass_kg": 0.215,
+      "armature_kgm2": 0.032,
+      "friction_nm": 0.4,
+      "travel_deg": 360,
+      "estimated": ["armature_kgm2", "friction_nm"],
+      "sources": [
+        "https://waveshare.com/wiki/RSBL85-12",
+        "https://rcdrone.top/products/feetech-sm8512bl-servo-motor",
+        "https://aifitlab.com/products/feetech-sm8512bl-servo-motor"
+      ]
+    },
+    "STS3250": {
+      "maker": "Feetech",
+      "where": "arm joints 5, 6 and 7",
+      "drive": "voltage",
+      "gear": 345,
+      "stall_torque_nm": 4.9,
+      "rated_torque_nm": 1.6,
+      "no_load_rpm": 75,
+      "at_volts": 12,
+      "mass_kg": 0.0745,
+      "armature_kgm2": 0.018,
+      "friction_nm": 0.3,
+      "travel_deg": 360,
+      "estimated": ["armature_kgm2", "friction_nm"],
+      "sources": [
+        "https://openelab.io/products/feetech-sts3250-c001-ttl-servo",
+        "https://rcdrone.top/products/feetech-sts3250-servo-motor"
+      ]
+    },
+    "STS3215": {
+      "maker": "Feetech",
+      "where": "neck pan and each gripper",
+      "drive": "voltage",
+      "gear": 345,
+      "stall_torque_nm": 2.9,
+      "rated_torque_nm": 1.0,
+      "no_load_rpm": 45,
+      "at_volts": 12,
+      "mass_kg": 0.055,
+      "armature_kgm2": 0.012,
+      "friction_nm": 0.19,
+      "travel_deg": 360,
+      "estimated": ["rated_torque_nm", "armature_kgm2", "friction_nm"],
+      "sources": [
+        "https://core-electronics.com.au/attachments/uploads/sts3215-smart-servo-datasheet-translated.pdf",
+        "https://www.waveshare.com/wiki/ST3215_Servo"
+      ]
+    },
+    "STS3032": {
+      "maker": "Feetech",
+      "where": "neck tilt",
+      "drive": "voltage",
+      "gear": null,
+      "stall_torque_nm": 0.44,
+      "rated_torque_nm": 0.15,
+      "no_load_rpm": 111,
+      "at_volts": 6,
+      "mass_kg": 0.02,
+      "armature_kgm2": 0.002,
+      "friction_nm": 0.03,
+      "travel_deg": 360,
+      "estimated": ["armature_kgm2", "friction_nm"],
+      "sources": [
+        "https://rcdrone.top/products/feetech-sts3032-servo-motor",
+        "https://www.aifitlab.com/products/feetech-sts3032-servo-motor"
+      ]
+    }
+  },
+  "lift": {
+    "maker": "Jiecang",
+    "model": "JS36DR",
+    "force_n": 800,
+    "speed_m_s": 0.035,
+    "mass_kg": 5.0,
+    "armature_kg": 300,
+    "friction_n": 100,
+    "estimated": ["mass_kg", "armature_kg", "friction_n"],
+    "comment": "Taken as the 800 N, 35 mm/s member of the family. The maker does not list a weight; 5 kg is an estimate for a three-stage column of this size. armature_kg is how heavy the screw and gears make the column feel to anything pushing on it, friction_n the friction in them; both are estimates.",
+    "sources": [
+      "https://www.directindustry.com/prod/jiecang-linear-motion/product-233233-2731266.html",
+      "https://pdf.directindustry.com/pdf/jiecang-linear-motion/jiecang-lifting-column-js36dr3-3-s/233233-1132234.html"
+    ]
+  }
+}

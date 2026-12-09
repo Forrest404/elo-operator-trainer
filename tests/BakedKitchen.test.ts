@@ -5,11 +5,13 @@ import { resolve } from 'node:path';
 import { loadGlb } from './helpers/assets';
 import { fixedCastNoShadows } from '../src/render/shadows';
 
-/** The baked lighting written by blender/bake_kitchen.py, and the Quest budget for the kitchen. */
+/** The baked lighting written by blender/bake_kitchen.py, and the Quest budget for the kitchen and the robot in it. */
 const ASSETS = resolve(__dirname, '../public/assets');
 let kitchen: THREE.Group;
+let robot: THREE.Group;
 beforeAll(async () => {
   kitchen = await loadGlb('kitchen.glb');
+  robot = await loadGlb('robot.glb');
 });
 const inProp = (o: THREE.Object3D | null): boolean => !!o && (o.userData?.body === 'dynamic' || inProp(o.parent));
 const atlasOf = (o: THREE.Object3D | null): number | undefined => {
@@ -76,13 +78,16 @@ describe('baked kitchen lighting', () => {
     expect(loose).toBeGreaterThan(50); // loose things still cast
   });
 
-  it('fits the Quest budget: under 500k triangles and a glb under 40 MB', () => {
+  it('fits the Quest budget, the robot included: under 500k triangles and under 40 MB to download', () => {
     let tris = 0;
-    kitchen.traverse((o) => {
-      const g = (o as THREE.Mesh).geometry;
-      if ((o as THREE.Mesh).isMesh) tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
-    });
+    for (const model of [kitchen, robot]) {
+      model.traverse((o) => {
+        const g = (o as THREE.Mesh).geometry;
+        if ((o as THREE.Mesh).isMesh) tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+      });
+    }
     expect(tris).toBeLessThan(500_000);
-    expect(statSync(resolve(ASSETS, 'kitchen.glb')).size / 1e6).toBeLessThan(40);
+    const mb = (file: string) => statSync(resolve(ASSETS, file)).size / 1e6;
+    expect(mb('kitchen.glb') + mb('robot.glb')).toBeLessThan(40);
   });
 });

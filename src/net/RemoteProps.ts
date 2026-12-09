@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Prop, PropBody } from '../physics/ColliderLoader';
+import type { Prop, PropBody } from '../physics/props';
 import type { SceneMeta } from '../physics/sceneMeta';
 
 /** A prop whose body lives on the Mac: this holds the latest pose the Mac sent. */
@@ -48,7 +48,6 @@ export function remoteProps(meta: SceneMeta, scene: THREE.Object3D, propRoot: TH
       kind: d.kind,
       object: d.root,
       body,
-      colliders: [],
       mass: d.mass,
       start: { pos: d.pos.clone(), quat: d.quat.clone() },
       prev: { pos: d.pos.clone(), quat: d.quat.clone() },

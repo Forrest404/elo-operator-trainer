@@ -6,16 +6,17 @@ import { attachSim } from '../server/attachSim';
 import type { HapticsLink } from '../server/hapticsLink';
 import { SIM_PATH, type ServerMsg } from '../src/net/protocol';
 import { zeroCommand } from '../src/app/Controls';
+import { ROBOT_ID } from '../src/robot/elo/model';
 
 const open: (() => void)[] = [];
 afterEach(() => {
   while (open.length) open.pop()!();
 });
 
-async function serve(haptics?: HapticsLink) {
+async function serve(haptics?: HapticsLink, said: string[] = []) {
   const host = await SimHost.create(await loadGlb('kitchen.glb'), await loadGlb('robot.glb'));
   const http = createServer();
-  const stop = attachSim(http, host, () => {}, haptics);
+  const stop = attachSim(http, host, (line) => said.push(line), haptics);
   await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
   open.push(() => (stop(), http.close(), host.dispose()));
   const url = `ws://127.0.0.1:${(http.address() as any).port}${SIM_PATH}`;
@@ -35,7 +36,7 @@ const until = async (ok: () => boolean) => {
   expect(ok()).toBe(true);
 };
 
-const input = JSON.stringify({ t: 'input', ts: 1, pan: 0, tilt: 0, hip: 0, wrist: { L: null, R: null }, grip: { L: 0, R: 0 }, cmd: { ...zeroCommand(), forward: 1 } });
+const input = JSON.stringify({ t: 'input', robot: ROBOT_ID, ts: 1, pan: 0, tilt: 0, lean: 0, wrist: { L: null, R: null }, grip: { L: 0, R: 0 }, cmd: { ...zeroCommand(), forward: 1 } });
 
 describe('the Mac simulator on the network', () => {
   it('greets the headset, then runs in real time and streams snapshots', async () => {
@@ -83,6 +84,21 @@ describe('the Mac simulator on the network', () => {
     await until(() => b.got.length > 0);
     expect(b.got[0].t).toBe('busy');
     expect(a.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('a headset whose page is for another robot does not drive this one, and the terminal says so once, not ninety times a second', async () => {
+    const said: string[] = [];
+    const { host, url } = await serve(undefined, said);
+    const a = connect(url);
+    await until(() => a.got.length > 0);
+    const other = JSON.stringify({ ...JSON.parse(input), robot: 'another' });
+    for (let i = 0; i < 20; i++) a.ws.send(i % 2 ? other : 'not json');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(host.robot.speed).toBeLessThan(0.01);
+    expect(said.filter((line) => line.includes('cannot use')).length).toBe(1);
+    const drive = setInterval(() => a.ws.send(input), 11);
+    open.push(() => clearInterval(drive));
+    await until(() => host.robot.speed > 0.1);
   });
 
   it('lets a new headset take over from a silent one', async () => {

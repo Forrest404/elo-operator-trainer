@@ -5,7 +5,8 @@ import { SimHost } from '../server/SimHost';
 import { RemoteSim } from '../src/net/RemoteSim';
 import type { ClientMsg, ServerMsg } from '../src/net/protocol';
 import { zeroCommand } from '../src/app/Controls';
-import { ROBOT, CLUTCH } from '../src/config';
+import { CLUTCH } from '../src/config';
+import { GRIPPERS } from '../src/robot/elo/gripper';
 
 let kitchen: THREE.Group;
 let robotModel: THREE.Group;
@@ -65,8 +66,8 @@ describe('physics on the Mac, shown on the headset', () => {
     sim.robot.grip = { L: 0, R: 1 };
     run(2);
     expect(sim.robot.wristInCarriage('R').pos.distanceTo(target)).toBeLessThan(0.04);
-    expect(sim.robot.state.jaw.R).toBeLessThan(ROBOT.gripper.travel * 0.5);
-    expect(sim.robot.state.arm.R.elbow).toBeCloseTo(host.robot.state.arm.R.elbow, 2);
+    expect(sim.robot.opening('R')).toBeLessThan(GRIPPERS.R.widest * 0.5);
+    sim.robot.arm('R').forEach((angle, k) => expect(angle).toBeCloseTo(host.robot.arm('R')[k], 2));
   });
 
   it('shows props where the Mac has them, and reports a broken dish once', async () => {

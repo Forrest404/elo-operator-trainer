@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { MUJOCO } from '../src/config';
 import { zeroCommand, type RobotCommand } from '../src/app/Controls';
-import { FixedStepper } from '../src/physics/Physics';
-import { resetProp, type Prop } from '../src/physics/ColliderLoader';
+import { FixedStepper } from '../src/physics/FixedStepper';
+import { resetProp, type Prop } from '../src/physics/props';
 import { readSceneMeta } from '../src/physics/sceneMeta';
 import { buildWorldXml } from '../src/physics/mujoco/buildWorldXml';
 import { MjWorld } from '../src/physics/mujoco/MjWorld';
@@ -10,10 +10,10 @@ import { mjProps } from '../src/physics/mujoco/mjProps';
 import { MjImpactMonitor } from '../src/physics/mujoco/MjImpacts';
 import { closeParts, mjParts, type MjPart } from '../src/physics/mujoco/mjParts';
 import { MjRobot } from '../src/robot/MjRobot';
-import { INPUT_TIMEOUT, type ClientMsg, type ServerMsg, type SimEvent, type StateMsg } from '../src/net/protocol';
-import type { Side } from '../src/robot/ArmIK';
+import { INPUT_TIMEOUT, usable, type ServerMsg, type SimEvent, type StateMsg } from '../src/net/protocol';
+import { ROBOT_ID, SIDES, type Side } from '../src/robot/elo/model';
 
-const SIDES: Side[] = ['L', 'R'];
+const ARMS_ONLY: ReadonlySet<Side> = new Set(SIDES);
 
 /** The whole simulation, on the Mac: MuJoCo world, robot motors and impact detection. */
 export class SimHost {
@@ -41,17 +41,22 @@ export class SimHost {
   static async create(kitchen: THREE.Object3D, robotModel: THREE.Object3D) {
     const meta = readSceneMeta(kitchen);
     const robot = new MjRobot(robotModel);
-    const w = await MjWorld.create(buildWorldXml(meta, robot.buildXml(meta.spawn, 0)));
+    const w = await MjWorld.create(buildWorldXml(meta, robot.buildXml(meta.spawn)));
     robot.attach(w);
     const props = mjProps(w, meta, kitchen, new THREE.Group());
     return new SimHost(w, robot, props, mjParts(w, meta), new MjImpactMonitor(w, props, robot.colliderHandles()));
   }
 
   hello(): ServerMsg {
-    return { t: 'hello', epoch: this.epoch, props: this.props.map((p) => p.name), parts: this.parts.map((p) => p.name) };
+    return { t: 'hello', epoch: this.epoch, robot: ROBOT_ID, props: this.props.map((p) => p.name), parts: this.parts.map((p) => p.name) };
   }
 
-  handle(m: ClientMsg) {
+  /**
+   * Take in what a headset sent. False if it cannot be used, and then nothing changes: a damaged
+   * message, or one from a page that draws a different robot (its joints would mean other things).
+   */
+  handle(m: unknown): boolean {
+    if (!usable(m, ROBOT_ID)) return false;
     if (m.t === 'reset') {
       this.epoch = m.epoch;
       this.props.forEach(resetProp);
@@ -60,7 +65,7 @@ export class SimHost {
       this.w.forward();
       this.cmd = zeroCommand();
       this.events.length = 0;
-      return;
+      return true;
     }
     this.quiet = 0;
     this.echo = m.ts;
@@ -68,13 +73,14 @@ export class SimHost {
     const T = this.robot.targets;
     T.pan = m.pan;
     T.tilt = m.tilt;
-    T.hip = m.hip;
+    T.lean = m.lean;
     for (const s of SIDES) {
       const p = m.wrist[s];
       T.wristPos[s] = p ? (T.wristPos[s] ?? new THREE.Vector3()).set(p[0], p[1], p[2]) : null;
       T.wristQuat[s] = p ? (T.wristQuat[s] ?? new THREE.Quaternion()).set(p[3], p[4], p[5], p[6]) : null;
     }
     this.robot.grip = { ...m.grip };
+    return true;
   }
 
   /** The headset is gone or quiet: stop driving and hold the arms. The claws keep their grip. */
@@ -121,9 +127,7 @@ export class SimHost {
       epoch: this.epoch,
       time: this.time,
       echo: this.echo,
-      joints: r.state,
-      fingers: r.fingerOpenings(),
-      wheel: r.wheelAngle,
+      q: [...r.q],
       base: [p.x, p.y, p.z, q.x, q.y, q.z, q.w],
       vel: [v.x, v.y, v.z, a.x, a.y, a.z],
       props,
@@ -131,7 +135,7 @@ export class SimHost {
       blocked: r.blocked,
       engaged: r.engaged,
       reached: r.reached,
-      armTouching: r.depth(new Set<Side>(SIDES)) > 0,
+      armTouching: r.depth(ARMS_ONLY) > 0,
       events: this.events.splice(0),
     };
   }

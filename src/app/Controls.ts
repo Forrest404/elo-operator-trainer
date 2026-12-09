@@ -1,5 +1,5 @@
 import type { InputState, ButtonEdges } from '../input/InputState';
-import { ROBOT } from '../config';
+import { BASE } from '../config';
 
 export type AppState = 'menu' | 'align' | 'run';
 
@@ -16,7 +16,7 @@ export interface RobotCommand {
 export const zeroCommand = (): RobotCommand => ({ forward: 0, strafe: 0, turn: 0, shaft: 0, gripL: 0, gripR: 0 });
 
 /** Radial deadzone with rescale so small stick drift never moves the robot. */
-export function deadzone(x: number, y: number, dz = ROBOT.base.stickDeadzone): [number, number] {
+export function deadzone(x: number, y: number, dz = BASE.stickDeadzone): [number, number] {
   const m = Math.hypot(x, y);
   if (m < dz) return [0, 0];
   const s = Math.min(1, (m - dz) / (1 - dz)) / m;

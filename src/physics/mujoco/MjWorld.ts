@@ -160,7 +160,7 @@ export class MjWorld {
     return this.scratch6()[0];
   }
 
-  /** A free-floating body's pose/velocity, with the same method names as a Rapier rigid body. */
+  /** A free-floating body's pose and velocity (see MjBodyHandle). */
   freeBody(bodyName: string): MjBodyHandle {
     const b = this.bodyId(bodyName);
     const j = this.model.body_jntadr[b];
@@ -180,8 +180,8 @@ export class MjWorld {
 }
 
 /**
- * A free body seen through the subset of Rapier's RigidBody API the app uses, so the rest of the
- * code (task, HUD, impacts) doesn't care which engine runs underneath.
+ * A free body as the rest of the code (task, HUD, impacts) reads and moves it: the same methods a
+ * body shown from another computer's physics has (PropBody in ../props.ts).
  * Free-joint qpos = [x y z, qw qx qy qz]; qvel = [linear (world), angular (body-local)].
  */
 export class MjBodyHandle {

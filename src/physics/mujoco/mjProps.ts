@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Prop } from '../ColliderLoader';
+import type { Prop } from '../props';
 import type { SceneMeta } from '../sceneMeta';
 import { propBodyName } from './buildWorldXml';
 import type { MjWorld } from './MjWorld';
@@ -24,7 +24,6 @@ export function mjProps(w: MjWorld, meta: SceneMeta, scene: THREE.Object3D, prop
       kind: p.kind,
       object: p.root,
       body,
-      colliders: [],
       geoms,
       mass: p.mass,
       start: { pos: p.pos.clone(), quat: p.quat.clone() },

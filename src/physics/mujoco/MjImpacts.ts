@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { PHYSICS } from '../../config';
-import type { Prop } from '../ColliderLoader';
+import type { Prop } from '../props';
 import type { MjWorld } from './MjWorld';
 
 /**

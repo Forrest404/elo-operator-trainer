@@ -1,85 +1,13 @@
 /**
  * Every tunable number for the ELO robot sim lives here.
  * Units: metres, kilograms, seconds, radians, newtons.
- * Geometry (joint positions, link lengths) is read from robot.glb at load time;
- * the defaults below match blender/build_robot.py and are used by tests.
+ * The robot itself (its links, joints, weights and motors) is not here: it is generated from the
+ * CAD into src/robot/elo/description.json, with the motors' figures in robot/motors.json.
  */
 const D = Math.PI / 180;
 
-export const ROBOT = {
-  /** Link lengths (also measured from the model at runtime). */
-  upperArm: 0.26,
-  forearm: 0.23,
-  /** Shoulder (abduction joint) position in the hip/torso frame, right arm. */
-  shoulderInTorso: { x: 0.272, y: 0.235, z: 0 },
-
-  // Every joint behaves like a motor: top speed + acceleration (smooth start/stop, never snaps).
-  shaft: { min: 0, max: 0.3, rest: 0.12, speed: 0.08, accel: 0.25 },
-  hip: { min: 0, max: 40 * D, speed: 30 * D, accel: 90 * D },
-  /** Neck pan and head tilt limits. The first-person view stops at these, like the real head. */
-  head: { panMin: -90 * D, panMax: 90 * D, tiltMin: -40 * D, tiltMax: 35 * D, speed: 180 * D, accel: 720 * D },
-
-  /** Arm joint limits (right arm; left arm is mirrored). */
-  arm: {
-    pitch: { min: -60 * D, max: 180 * D },
-    /** Shoulder out/in. Inward (negative) far enough for the hands to meet in front of the chest. */
-    abd: { min: -90 * D, max: 120 * D },
-    elbow: { min: 0, max: 135 * D },
-    roll: { min: -170 * D, max: 170 * D },
-    wristPitch: { min: -85 * D, max: 85 * D },
-    wristYaw: { min: -90 * D, max: 90 * D },
-    /** Servo-like motor limits (rad/s, rad/s^2): shoulder joints, elbow, and the three wrist joints. */
-    motor: {
-      shoulder: { vmax: 150 * D, amax: 1200 * D },
-      elbow: { vmax: 180 * D, amax: 1440 * D },
-      wrist: { vmax: 240 * D, amax: 1920 * D },
-    },
-  },
-  /** Arm pose the operator aligns their hands to before starting. */
-  /** Right-arm convention (the left arm is mirrored). roll = -90 deg: jaws close side to side,
-   *  like a hand holding a controller, with the wrist camera on the outer side. */
-  restArm: { pitch: 0.35, abd: 0.06, elbow: 1.5, roll: -Math.PI / 2, wristPitch: 0, wristYaw: 0 },
-
-  gripper: {
-    /** Each jaw travels this far from closed (total opening = 2x). */
-    travel: 0.045,
-    /** Fully closed jaw position (jaw pads touching). */
-    closed: -0.012,
-    /** Max squeeze force (N). */
-    maxForce: 30,
-    /**
-     * Position-controlled servo: the trigger sets how closed the claw is (0 = open, 0.5 = halfway,
-     * 1 = closed). Squeezing an object past contact pushes with stiffness x overshoot, capped at maxForce,
-     * so a light press barely holds and a full press grips firmly (~30 N on a can or glass).
-     */
-    stiffness: 1000,
-    damping: 20,
-    /** Jaw motor speed (m/s per jaw) and acceleration: full close takes ~0.6 s, like a real servo gripper. */
-    speed: 0.09,
-    accel: 0.6,
-    fingerMass: 0.06,
-    padFriction: 1.0,
-  },
-
-  base: {
-    mass: 38,
-    radius: 0.278,
-    height: 0.17,
-    maxSpeed: 0.7,
-    maxAccel: 1.2,
-    maxTurnRate: 75 * D,
-    maxTurnAccel: 200 * D,
-    stickDeadzone: 0.15,
-  },
-};
-
 export const PHYSICS = {
-  hz: 120,
-  maxSubsteps: 3,
   gravity: -9.81,
-  solverIterations: 8,
-  /** Inner solver iterations: stiffens joints and friction so a gripped object doesn't creep out. */
-  internalPgsIterations: 4,
   /** A dish breaks if it hits something faster than this (m/s). ~0.5 m drop. */
   dishBreakSpeed: 3.2,
   /** Robot hitting furniture faster than this counts as a collision penalty. */
@@ -113,46 +41,146 @@ export const MUJOCO = {
 };
 
 /**
- * The robot as a physical machine (MuJoCo). PLACEHOLDER values sized from typical servos and the
- * model's proportions -- replace with the real robot's specs when available.
- *  - kp: servo stiffness (N·m/rad or N/m), force: motor torque/force limit (N·m or N),
- *  - armature: reflected rotor inertia of the gearbox (kg·m² or kg),
- *  - damping: viscous gear drag, frictionloss: gearbox static friction (N·m or N).
+ * How the robot's servos are set up. The motors themselves (torque, speed, rotor inertia, gear
+ * friction) come from robot/motors.json; these are the controller settings, which are not in the
+ * CAD or the datasheets, so they are assumptions.
  */
-export const ROBOT_DYNAMICS = {
-  masses: {
-    baseShell: 30, baseColumn: 3, wheel: 1, mast: 3, torso: 6, torsoCore: 2, head: 1.5,
-    shoulderDisc: 0.8, upperArm: 1.4, forearm: 1.0, wristLink: 0.15, palm: 0.5,
-  },
-  motors: {
-    shaft: { kp: 30000, force: 400, armature: 2, damping: 60, frictionloss: 20 },
-    hip: { kp: 900, force: 150, armature: 0.5, damping: 6, frictionloss: 2 },
-    head: { kp: 40, force: 6, armature: 0.01, damping: 0.3, frictionloss: 0.05 },
-    shoulder: { kp: 700, force: 35, armature: 0.08, damping: 1.2, frictionloss: 0.4 },
-    elbow: { kp: 450, force: 20, armature: 0.05, damping: 0.8, frictionloss: 0.25 },
-    wrist: { kp: 90, force: 6, armature: 0.01, damping: 0.15, frictionloss: 0.05 },
-    /** jaw stiffness and squeeze force come from ROBOT.gripper (stiffness, maxForce) */
-    jaw: { armature: 0.05, damping: 2, frictionloss: 0.5 },
-  },
+export const SERVO = {
+  /** a servo pushes with its full torque when it is this far (rad) from where it was told to be */
+  fullTorqueError: 2 * D,
+  /** the stiffest spring (N·m/rad) the controller of a current-driven motor (hip, shoulder) accepts: its manual's limit */
+  maxStiffness: 500,
+  /** damping of each servo with the load it carries in the CAD pose: 1 settles without overshoot */
+  damping: 1,
   /**
-   * How far a servo's set-point may run ahead of where the joint really is (rad, or m for the
-   * shaft). A motor pressed against something stalls at full torque instead of winding up, so
-   * freeing it never makes the arm jump.
+   * A current-driven motor keeps its peak torque until the supply voltage runs out, then falls to
+   * nothing at its top speed. With 4 it holds its peak up to three quarters of top speed.
    */
-  lead: { arm: 0.06, hip: 0.04, shaft: 0.01, head: 0.1 },
+  currentHeadroom: 4,
   /**
-   * ...and while that part is pressing on something: contact detection, like robots that work
-   * around people. The motor keeps a gentle touch (~kp x this) instead of shoving with full torque,
-   * so the robot never tips itself over leaning into a cabinet or crushes what its hand rests on.
+   * The gripper's servo is held to this share of its peak torque. A gripper sits squeezing for
+   * minutes at a time, and this servo at full torque overheats and cuts out, so it is normally
+   * run with a torque limit. Half gives 35 to 50 N at the pads over most of the opening.
    */
-  touchLead: { arm: 0.015, hip: 0.006 },
-  /** rubber wheel grip on the floor (traction limit = mu x load on the wheels) */
+  gripTorqueShare: 0.5,
+  /** the fastest a joint's set-point is moved, as a share of its motor's no-load speed: about what the motor still reaches while carrying its rated load */
+  speedShare: 0.66,
+  /** a wheel motor pushes with its full torque when the wheel is this fraction of its top speed off the speed asked for */
+  wheelSlip: 0.1,
+  /** a wheel is never asked for the last few percent of what its motor can reach, so one that falls behind can catch up and the base does not veer */
+  wheelMargin: 0.03,
+  /** standing still, a wheel turned off the angle it stopped at is told to turn back at this many rad/s per rad */
+  wheelHold: 20,
+  /** the lift pushes with its full force when it is this far (m) from where it was told to be */
+  liftFullForceError: 0.004,
+  /**
+   * Standing still, the column's screw holds this many times what it can lift before it gives
+   * (a screw like this does not turn backwards under load). Not on the datasheet: an estimate.
+   */
+  liftHold: 2,
+  /** rotor inertia (kg·m²) given to the gripper's rods and pads, which only follow the cam: keeps the tiny parts steady */
+  followerArmature: 2e-5,
+  /** the gripper's set-point gets up to its speed in this long (s) */
+  gripRamp: 0.05,
+};
+
+/**
+ * The base: how its motion is eased in and out, and how the sticks are read. How fast it can go
+ * comes from the wheel motors (TOP in src/robot/elo/kiwi.ts).
+ */
+export const BASE = {
+  /**
+   * The base counts as blocked while it is asked to move, is against something, and is going at
+   * less than this share of the speed asked for (its speed taken over `blockedOver` seconds: wheels
+   * that spin against a wall make it shudder).
+   */
+  blockedShare: 0.4,
+  blockedOver: 0.1,
+  /** how quickly it picks up and loses speed (m/s²) and turning speed (rad/s²): a jerk would spin the wheels or rock the robot */
+  accel: 1.2,
+  turnAccel: 200 * D,
+  /** stick movement smaller than this is ignored */
+  stickDeadzone: 0.15,
+  /** rubber wheel grip on the floor (the most the wheels can push = this x the load on them) */
   wheelMu: 0.8,
-  /** base velocity loop: how quickly the wheel motors correct speed errors (s) */
-  driveTau: 0.08,
-  /** most push the four wheel motors together can give (N) and most turning torque (N·m) */
-  driveForce: 120,
-  driveTorque: 35,
+};
+
+/**
+ * The lift, hip and neck: how their set-points are moved. How far they go and how fast their
+ * motors are comes from the CAD and the datasheets; these are the controller's settings.
+ */
+export const BODY = {
+  /** the lifting column: how far out it stands at the start (m), and how quickly it gets up to its speed (m/s²) */
+  lift: { rest: 0.25, accel: 0.1 },
+  /**
+   * The hip: the furthest forward the operator's lean takes it (rad; the joint itself folds much
+   * further), and how fast it is moved (rad/s, rad/s²). The motor could whip the torso over ten
+   * times faster; nobody would set it up that way.
+   */
+  lean: { max: 40 * D, speed: 30 * D, accel: 90 * D },
+  /** the neck's two joints (rad/s, rad/s²); the pan servo itself tops out a little under this */
+  head: { speed: 180 * D, accel: 720 * D },
+  /**
+   * How far a set-point may run ahead of where its joint really is (rad). A motor pressed against
+   * something stalls instead of winding up, so freeing it never makes the robot jump. (The lift's
+   * follows from its rated force.)
+   */
+  lead: { lean: 0.04, head: 0.1 },
+  /** ...and for the hip while the torso or head is resting on something: a light touch instead of a shove */
+  touchLead: { lean: 0.006 },
+};
+
+/** How the arms are steered: where they rest, and how the joint angles for a wrist pose are found. */
+export const ARM = {
+  /**
+   * The right wrist at rest, in the robot's frame with the lift down (m): to the right of the
+   * centre line, above the floor, and (negative) ahead of the base's centre. The left is its mirror image.
+   */
+  rest: [0.2, 0.67, -0.38],
+  /** right-arm joint angles (rad) near that pose, to start the search from: shoulder forward, elbow bent */
+  restNear: [-0.25, 0.05, 0, 1.4, 0, 0.08, 0],
+  /** how strongly the spare motion (the elbow swinging round) is pulled back towards the rest posture (1/s) */
+  spare: 2,
+  /** one radian of the wrist being turned wrong counts like this many metres of it being in the wrong place */
+  turnWeight: 0.2,
+  /** the most of the way to a far target taken in one step of the search: metres and radians */
+  bite: { pos: 0.05, turn: 0.3 },
+  /**
+   * Near a pose where the arm loses a direction (stretched out straight) the search is damped, so
+   * it slows instead of thrashing: no damping to speak of normally, rising to the second number.
+   */
+  damping: [1e-4, 0.03],
+  nearSingular: 0.03,
+  /**
+   * Everywhere, the search is damped more the further the wrist still is from where it is wanted
+   * (per metre of that distance; next to nothing once it is close). With this an arm stretched out
+   * towards a hand it cannot reach comes to rest pointing at it; with none its elbow flips through
+   * straight and back on every step. It has to be at least the arm's own figure for how fast reach
+   * is lost as the elbow bends (0.13 m per rad squared).
+   */
+  farDamping: 0.15,
+  /**
+   * How far a joint's set-point may run ahead of where the joint really is (rad). A motor pressed
+   * against something stalls at full torque instead of winding up, so freeing it never makes the arm jump.
+   */
+  lead: 0.06,
+  /** ...and while that arm is touching something: it keeps a light touch instead of shoving with all it has */
+  touchLead: 0.015,
+  /**
+   * A part that has touched something counts as touching for this long afterwards (s). A hand
+   * resting lightly on a table makes and breaks contact many times a second; without this the
+   * light touch above would switch on and off with it.
+   */
+  touchHold: 0.15,
+  /**
+   * When a hand counts as following the operator's: it is within `there` of it (m; a radian turned
+   * wrong counts as turnWeight metres), or over the last `awayTime` (s) it has come closer to where
+   * the operator's hand is now at `coming` (m/s) or more. Otherwise it is out of reach or held back
+   * by something, and is marked.
+   */
+  there: 0.03,
+  coming: 0.05,
+  awayTime: 0.25,
 };
 
 /**
@@ -162,9 +190,7 @@ export const ROBOT_DYNAMICS = {
  * gentle touch, and it comes back to the hand at CART.speed as soon as it is free.
  */
 export const CLUTCH = {
-  /** false: the arms always follow the controllers. true: they pause as described above.
-   *  MuJoCo only. The lighter engine (Rapier, only used with ?physics=rapier in the link) always
-   *  pauses: without the pause its arm stutters against obstacles. */
+  /** false: the arms always follow the controllers. true: they pause as described above. */
   enabled: false,
   /** Pause when the arm is blocked and the hand target is this far (m) from the robot's hand. */
   blockedDist: 0.1,
@@ -185,14 +211,6 @@ export const CART = {
   turnRate: 6.0,
   /** The command point never runs more than this (m) ahead of the real hand. */
   maxLead: 0.1,
-  /** ...and no more than this (m) while sliding along something. */
-  slideLead: 0.02,
-  /**
-   * A hand straight in front of the shoulder (m from the shoulder's forward axis). The shoulder's
-   * out/in joint turns at full speed when the hand is further from the axis than the second number,
-   * and all but holds still when it is closer than the first.
-   */
-  axisZone: [0.03, 0.1],
 };
 
 export const OPERATOR = {

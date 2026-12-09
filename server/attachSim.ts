@@ -1,7 +1,7 @@
 import type { Server } from 'node:http';
 import type { Http2SecureServer } from 'node:http2';
 import { WebSocketServer, WebSocket } from 'ws';
-import { SIM_PATH, type ClientMsg } from '../src/net/protocol';
+import { SIM_PATH } from '../src/net/protocol';
 import type { SimHost } from './SimHost';
 import type { HapticsLink } from './hapticsLink';
 import { HAPTICS } from '../src/config';
@@ -87,13 +87,19 @@ export function attachSim(http: Server | Http2SecureServer, source: SimHost | ((
       ws.send(JSON.stringify(host.hello()));
       log('headset connected');
       startLoop();
+      let refused = false;
       ws.on('message', (data) => {
         if (ws !== operator) return;
+        let m: unknown = null;
         try {
-          host.handle(JSON.parse(String(data)) as ClientMsg);
-          heard = performance.now();
+          m = JSON.parse(String(data));
         } catch {
-          log('ignored a malformed message');
+          // not JSON: refused below
+        }
+        if (host.handle(m)) heard = performance.now();
+        else if (!refused) {
+          refused = true; // said once: a page for another robot sends ninety of these a second
+          log('ignoring messages this robot cannot use: they are damaged, or the page in the headset is for a different robot (reload it)');
         }
       });
       ws.on('close', () => {

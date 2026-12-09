@@ -1,5 +1,6 @@
 import { MUJOCO, PHYSICS } from '../../config';
-import type { SceneMeta } from '../sceneMeta';
+import * as THREE from 'three';
+import type { SceneMeta, ShapeDef } from '../sceneMeta';
 import { attrs, escapeName, quat, shapeGeomAttrs, v3, vec } from './mjcf';
 
 /** Parts of the model contributed by the robot (see buildRobotXml). */
@@ -10,6 +11,18 @@ export interface RobotXml {
   sensors?: string;
   /** <asset> contents (e.g. convex meshes) */
   assets?: string;
+  /** <equality> contents: joints that move together */
+  equality?: string;
+  /** <tendon> contents */
+  tendons?: string;
+}
+
+/** The contact bit of things only the ground touches: the robot's wheels (see robot/elo/buildXml.ts). */
+const GROUND_BIT = 2;
+const UP = new THREE.Vector3(0, 1, 0);
+/** A level box whose top is the floor: what the robot's wheels roll on. */
+function isGround(s: ShapeDef) {
+  return s.kind === 'box' && Math.abs(s.pos.y + s.hy) < 0.02 && UP.clone().applyQuaternion(s.quat).y > 0.999;
 }
 
 /** Names the world builder gives things, so the runtime can find them again. */
@@ -35,6 +48,7 @@ export function buildWorldXml(meta: SceneMeta, robot?: RobotXml) {
         solref: vec(...H.solref),
         solimp: vec(...H.solimp),
         group: 1,
+        conaffinity: isGround(s) ? 1 | GROUND_BIT : undefined,
       })}/>`,
     )
     .join('\n    ');
@@ -122,6 +136,8 @@ export function buildWorldXml(meta: SceneMeta, robot?: RobotXml) {
     ${parts}
     ${robot?.worldbody ?? ''}
   </worldbody>
+  ${robot?.tendons ? `<tendon>\n${robot.tendons}\n  </tendon>` : ''}
+  ${robot?.equality ? `<equality>\n${robot.equality}\n  </equality>` : ''}
   ${robot?.actuators ? `<actuator>\n${robot.actuators}\n  </actuator>` : ''}
   ${robot?.contact ? `<contact>\n${robot.contact}\n  </contact>` : ''}
   ${robot?.sensors ? `<sensor>\n${robot.sensors}\n  </sensor>` : ''}

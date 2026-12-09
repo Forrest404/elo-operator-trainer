@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import type { PartDef, SceneMeta } from './sceneMeta';
 
 /**
- * Drawing doors and drawers wherever their joint says they are, whichever engine (or the Mac)
- * simulates them. A part's node is moved out of the kitchen tree (so the static kitchen can be
+ * Drawing doors and drawers wherever their joint says they are, whether the physics runs here or
+ * on another computer. A part's node is moved out of the kitchen tree (so the static kitchen can be
  * merged without it) and posed from its joint value q: closed pose, then turned about / slid
  * along its axis.
  */
@@ -23,14 +23,6 @@ export function viewParts(meta: SceneMeta, root: THREE.Object3D): ViewPart[] {
     root.attach(def.root);
     return { name: def.name, label: def.label, def, object: def.root, q: 0 };
   });
-}
-
-/**
- * The doors and drawers as they stand, shut, left in the kitchen: for an engine where they never
- * move (Rapier), so that what is behind them can still be left undrawn.
- */
-export function shutParts(meta: SceneMeta): ViewPart[] {
-  return meta.parts.map((def) => ({ name: def.name, label: def.label, def, object: def.root, q: 0 }));
 }
 
 /** The part's world pose at joint value q. */

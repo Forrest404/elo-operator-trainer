@@ -24,7 +24,7 @@ export class DesktopInput {
   private down = new Set<string>();
   private tapped = new Set<string>();
   private yaw = 0;
-  private pitch = -0.2;
+  private pitch = -0.5;
   private dragging = false;
   private handSpeed = 0.35; // m/s
   private leanAmt = 0;

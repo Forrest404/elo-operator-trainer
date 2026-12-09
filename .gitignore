@@ -14,3 +14,6 @@ blender/kitchen_baked.blend
 # rebuilt by the build scripts; a saved .blend holds this computer's full folder path
 blender/*.blend
 blender/*.blend1
+
+# scratch for the plan being worked on
+.superpowers/

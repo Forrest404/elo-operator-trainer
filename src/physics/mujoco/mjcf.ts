@@ -16,7 +16,7 @@ export function attrs(a: Record<string, string | number | undefined | null>) {
     .join(' ');
 }
 
-/** Blender/Rapier cylinders run along local Y; MuJoCo's along local Z. */
+/** The kitchen's cylinders (as Blender writes them) run along local Y; MuJoCo's along local Z. */
 const Z_TO_Y = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0));
 
 /** The geometric part of a <geom> (type, size, pos, quat) for one of our shapes. */

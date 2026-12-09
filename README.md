@@ -157,8 +157,8 @@ nothing changes: the trainer prints one line saying it was not found and carries
 ## If something looks wrong
 
 - **The website shows an old version.** Close every tab of the site and open it again.
-- **The headset says your computer has a different kitchen loaded.** Stop the command with `Ctrl + C`,
-  start it again, and reload the page in the headset.
+- **The headset says your computer has a different kitchen or robot loaded.** Stop the command with
+  `Ctrl + C`, start it again, and reload the page in the headset.
 - **The headset cannot open the address.** Check both are on the same Wi-Fi. On Windows, check the firewall
   allowed Node.js. Otherwise use the USB cable.
 - **`npm run headset` says the port is already in use.** Another copy of the trainer is running. Stop it
@@ -166,8 +166,7 @@ nothing changes: the trainer prints one line saying it was not found and carries
 - **`npm run headset` keeps waiting for the headset.** Check the cable carries data (some only charge),
   that developer mode is on, and that you chose Allow inside the headset.
 - **It runs slowly when you open the website link directly in the headset.** There the headset does the
-  physics itself. Use "Use it with a Meta Quest" above so your laptop does it, or add `?physics=rapier`
-  to the end of the link for lighter physics (cupboards and drawers then stay shut).
+  physics itself. Use "Use it with a Meta Quest" above so your laptop does it.
 
 ## Changing the trainer
 

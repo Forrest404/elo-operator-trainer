@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { readSceneMeta, type Zone } from '../physics/sceneMeta';
-import type { Prop } from '../physics/ColliderLoader';
+import type { Prop } from '../physics/props';
 import type { RobotCommand } from '../app/Controls';
 import { RemoteRobot } from './RemoteRobot';
 import { remoteProps, type RemoteBody } from './RemoteProps';
 import { showPart, viewParts, type ViewPart } from '../physics/parts';
 import { LOST_AFTER_MS, PROP_STRIDE, type ClientMsg, type Pose, type ServerMsg, type StateMsg } from './protocol';
-import type { Side } from '../robot/ArmIK';
+import { ROBOT_ID, type Side } from '../robot/elo/model';
 
-/** 'mismatch': the Mac has a different kitchen loaded than this page, so nothing it sends can be shown */
+/** 'mismatch': the Mac has a different kitchen or a different robot loaded than this page, so nothing it sends can be shown */
 export type LinkStatus = 'connecting' | 'ok' | 'lost' | 'busy' | 'mismatch';
 
 /**
@@ -41,12 +41,13 @@ export class RemoteSim {
     this.robot.onReset = () => {
       this.epoch++;
       this.prev = this.next = null;
-      this.post({ t: 'reset', epoch: this.epoch });
+      this.post({ t: 'reset', robot: ROBOT_ID, epoch: this.epoch });
     };
   }
 
+  /** Nothing is sent to a Mac that has another kitchen or robot: what the operator does here would mean something else there. */
   private post(m: ClientMsg) {
-    this.out(JSON.stringify(m));
+    if (!this.mismatch) this.out(JSON.stringify(m));
   }
 
   /** Send what the operator wants right now (once per frame). */
@@ -57,7 +58,7 @@ export class RemoteSim {
       const q = T.wristQuat[s];
       return p && q ? [p.x, p.y, p.z, q.x, q.y, q.z, q.w] : null;
     };
-    this.post({ t: 'input', ts: now, pan: T.pan, tilt: T.tilt, hip: T.hip, wrist: { L: pose('L'), R: pose('R') }, grip: this.robot.grip, cmd });
+    this.post({ t: 'input', robot: ROBOT_ID, ts: now, pan: T.pan, tilt: T.tilt, lean: T.lean, wrist: { L: pose('L'), R: pose('R') }, grip: this.robot.grip, cmd });
   }
 
   receive(data: string, now: number) {
@@ -70,12 +71,13 @@ export class RemoteSim {
       this.busy = false;
       // things are matched to the Mac's by position in these lists: if the lists differ, every pose
       // would land on the wrong thing (bowls in mid air, chairs inside the table), so show none of it
+      // (and the robot's joints by their order in its description: a Mac running another robot would bend this one's arms with the wrong numbers)
       const mine = this.props.map((p) => p.name).join();
-      this.mismatch = m.props.join() !== mine || (m.parts ?? []).join() !== this.parts.map((p) => p.name).join();
+      this.mismatch = m.robot !== ROBOT_ID || m.props.join() !== mine || (m.parts ?? []).join() !== this.parts.map((p) => p.name).join();
       this.prev = this.next = null;
       if (this.mismatch) return;
       // reset while we were disconnected: tell the Mac now. Otherwise adopt its count.
-      if (this.epoch > m.epoch) this.post({ t: 'reset', epoch: this.epoch });
+      if (this.epoch > m.epoch) this.post({ t: 'reset', robot: ROBOT_ID, epoch: this.epoch });
       else this.epoch = m.epoch;
       this.prev = this.next = null;
       return;

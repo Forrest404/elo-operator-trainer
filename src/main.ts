@@ -3,14 +3,13 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 
-import { initRapier, createWorld, FixedStepper } from './physics/Physics';
-import { loadPhysicsFromScene, resetProp, type Prop } from './physics/ColliderLoader';
-import { ImpactMonitor } from './physics/Impacts';
-import { Robot } from './robot/Robot';
+import { FixedStepper } from './physics/FixedStepper';
+import { resetProp, type Prop } from './physics/props';
+import type { Robot } from './robot/Robot';
 import { MjRobot } from './robot/MjRobot';
 import { readSceneMeta } from './physics/sceneMeta';
 import { closeParts, mjParts } from './physics/mujoco/mjParts';
-import { showPart, shutParts, viewParts, type ViewPart } from './physics/parts';
+import { showPart, viewParts, type ViewPart } from './physics/parts';
 import { stowedItems } from './render/stowed';
 import { plainGlass } from './render/glass';
 import { startScreen } from './app/startScreen';
@@ -24,7 +23,9 @@ import { MjImpactMonitor } from './physics/mujoco/MjImpacts';
 import { connectToMac } from './net/connect';
 import type { RemoteSim } from './net/RemoteSim';
 import type { RobotCommand } from './app/Controls';
-import type { Side } from './robot/ArmIK';
+import { SIDES, type Side } from './robot/elo/model';
+import { BODY_RANGE } from './robot/elo/body';
+import { TOP } from './robot/elo/kiwi';
 import { XRInput } from './input/XRInput';
 import { DesktopInput, DESKTOP_HELP } from './input/DesktopInput';
 import { ButtonEdges, type InputState } from './input/InputState';
@@ -34,15 +35,15 @@ import { firstPersonCorrection, blendRigid, ease } from './app/ViewRig';
 import { CleanupTask, type TaskItem } from './task/CleanupTask';
 import { Panel } from './ui/Panel';
 import { drawMenu, drawAlign, drawHud, drawResults } from './ui/Screens';
-import { ROBOT, OPERATOR, MUJOCO } from './config';
+import { OPERATOR, MUJOCO } from './config';
 import { mergeStatic, mergeRigid } from './render/merge';
 import { applyBakedLighting } from './render/baked';
 import { makeAxes, makeHandMarker } from './ui/Gizmo';
 
-const SIDES: Side[] = ['L', 'R'];
 /** Quest (standalone, mobile GPU): smaller shadow map, fewer lights, 90 Hz target. */
 const IS_QUEST = /OculusBrowser|Quest|Pacific/i.test(navigator.userAgent) || new URLSearchParams(location.search).has('quest');
 const HAND: Record<Side, 'left' | 'right'> = { L: 'left', R: 'right' };
+const ARMS_ONLY: ReadonlySet<Side> = new Set(SIDES);
 const loadingEl = document.getElementById('loading')!;
 const setLoading = (t: string) => (loadingEl.textContent = t);
 
@@ -91,14 +92,8 @@ async function main() {
   }
 
   // ------------------------------------------------------------------ assets + physics
-  // physics engine (see pickEngine): MuJoCo, on the computer that served this page or on this
-  // device; ?physics=rapier picks the lighter engine
-  const ENGINE = pickEngine({
-    mac: import.meta.env.VITE_PHYSICS === 'mac',
-    query: new URLSearchParams(location.search).get('physics'),
-  });
-  setLoading('Loading physics…');
-  if (ENGINE === 'rapier') await initRapier();
+  // the physics is MuJoCo, on the computer that served this page or on this device (see pickEngine)
+  const ENGINE = pickEngine({ mac: import.meta.env.VITE_PHYSICS === 'mac' });
   setLoading('Loading kitchen and robot…');
   const loader = new GLTFLoader();
   const [kitchenGltf, robotGltf] = await Promise.all([loader.loadAsync('assets/kitchen.glb'), loader.loadAsync('assets/robot.glb')]);
@@ -134,27 +129,10 @@ async function main() {
   /** advance the world by one rendered frame; returns the blend factor between physics steps */
   let tick: (dt: number, cmd: RobotCommand) => number;
   let remote: RemoteSim | null = null;
-  /** shut every door and drawer (engines where they move) */
+  /** shut every door and drawer */
   let closeAll = () => {};
-  /** door and drawer nodes posed by the physics (none in Rapier mode: there they are part of the static kitchen) */
+  /** door and drawer nodes posed by the physics */
   let partViews: ViewPart[] = [];
-  /** the same doors and drawers where they never move (Rapier): only used to leave what is behind them undrawn */
-  let shutViews: ViewPart[] = [];
-  const localTick = (stepper: FixedStepper, mon: { sample(speed: number, dt: number): void; drain(): void }, stepWorld: () => void) =>
-    (dt: number, cmd: RobotCommand) =>
-      stepper.advance(dt, (h) => {
-        for (const p of props) {
-          const tr = p.body.translation();
-          const ro = p.body.rotation();
-          p.prev.pos.set(tr.x, tr.y, tr.z);
-          p.prev.quat.set(ro.x, ro.y, ro.z, ro.w);
-        }
-        robot.preStep(cmd, h);
-        mon.sample(robot.speed, h);
-        stepWorld();
-        mon.drain();
-        robot.postStep();
-      });
   if (ENGINE === 'mac') {
     const sim = connectToMac(kitchen, robotGltf.scene, propRoot);
     remote = sim;
@@ -167,11 +145,11 @@ async function main() {
       sim.frame(now);
       return 1;
     };
-  } else if (ENGINE === 'mujoco') {
+  } else {
     const meta = readSceneMeta(kitchen);
     const r = new MjRobot(robotGltf.scene);
     setLoading('Building the MuJoCo world…');
-    const w = await MjWorld.create(buildWorldXml(meta, r.buildXml(meta.spawn, 0)));
+    const w = await MjWorld.create(buildWorldXml(meta, r.buildXml(meta.spawn)));
     r.attach(w);
     props = mjProps(w, meta, kitchen, propRoot);
     const parts = mjParts(w, meta);
@@ -181,9 +159,21 @@ async function main() {
     robot = r;
     const mon = new MjImpactMonitor(w, props, r.colliderHandles());
     impacts = mon;
-    const step = localTick(new FixedStepper(MUJOCO.hz, MUJOCO.maxSubsteps), mon, () => w.step());
+    const stepper = new FixedStepper(MUJOCO.hz, MUJOCO.maxSubsteps);
     tick = (dt, cmd) => {
-      const k = step(dt, cmd);
+      const k = stepper.advance(dt, (h) => {
+        for (const p of props) {
+          const tr = p.body.translation();
+          const ro = p.body.rotation();
+          p.prev.pos.set(tr.x, tr.y, tr.z);
+          p.prev.quat.set(ro.x, ro.y, ro.z, ro.w);
+        }
+        r.preStep(cmd, h);
+        mon.sample(r.speed, h);
+        w.step();
+        mon.drain();
+        r.postStep();
+      });
       parts.forEach((p, i) => showPart(views[i], p.q));
       return k;
     };
@@ -193,21 +183,9 @@ async function main() {
     };
     (window as any).mj = w;
     console.info(`physics: MuJoCo ${MUJOCO.hz} Hz, ${w.model.nbody} bodies, ${w.model.ngeom} shapes`);
-  } else {
-    const world = createWorld();
-    shutViews = shutParts(readSceneMeta(kitchen));
-    const loaded = loadPhysicsFromScene(world, kitchen, propRoot);
-    props = loaded.props;
-    zones = loaded.zones;
-    robot = new Robot(robotGltf.scene);
-    robot.buildPhysics(world, loaded.spawn, 0);
-    const mon = new ImpactMonitor(world, props, robot.colliderHandles(), loaded.fixed);
-    impacts = mon;
-    tick = localTick(new FixedStepper(), mon, () => world.step(mon.events));
-    (window as any).world = world;
   }
   // what is shut away in the cupboards is not drawn until its door opens (measured before the kitchen is merged)
-  const stowed = stowedItems(partViews.length ? partViews : shutViews, props);
+  const stowed = stowedItems(partViews, props);
   console.info(`stowed: ${stowed.count} items start behind shut doors`);
   // props are now out of the kitchen tree: bake the static room into one mesh per material
   const staticRoot = new THREE.Group();
@@ -261,10 +239,10 @@ async function main() {
   align.mesh.position.z += 0.2;
   menu.mesh.position.set(0, eye.y + 0.45, eye.z - 1.45); // above the robot's head, seen from the chase camera
 
-  // The robot's own head is hidden from its own eye camera (layer 3), so first person never sees
-  // the inside of the drum or yoke. Shadows still include it.
+  // The robot's own neck and head are hidden from its own eye camera (layer 3), so first person
+  // never sees the inside of them. Shadows still include them.
   const OWN_HEAD_LAYER = 3;
-  robot.j.JNT_HeadPan.traverse((o) => ((o as THREE.Mesh).isMesh ? o.layers.set(OWN_HEAD_LAYER) : 0));
+  robot.j.JNT_pan.traverse((o) => ((o as THREE.Mesh).isMesh ? o.layers.set(OWN_HEAD_LAYER) : 0));
   sun.shadow.camera.layers.enable(OWN_HEAD_LAYER);
   camera.layers.enable(OWN_HEAD_LAYER);
 
@@ -272,7 +250,7 @@ async function main() {
   const ghostMat = new THREE.MeshBasicMaterial({ color: '#59d7ff', transparent: true, opacity: 0.35, depthWrite: false });
   const ghosts = {} as Record<Side, THREE.Object3D>;
   for (const s of SIDES) {
-    const g = robot.j[`JNT_WristYaw_${s}`].clone(true);
+    const g = robot.j[`JNT_${s}_j7`].clone(true); // the last arm joint: the hand and its claw
     g.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) {
         (o as THREE.Mesh).material = ghostMat.clone();
@@ -300,7 +278,7 @@ async function main() {
   const pauseMat = new THREE.MeshBasicMaterial({ color: '#ff8a3d', transparent: true, opacity: 0.45, depthWrite: false });
   const pauseGhosts = {} as Record<Side, THREE.Object3D>;
   for (const s of SIDES) {
-    const g = robot.j[`JNT_WristYaw_${s}`].clone(true);
+    const g = robot.j[`JNT_${s}_j7`].clone(true); // the last arm joint: the hand and its claw
     g.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) {
         (o as THREE.Mesh).material = pauseMat;
@@ -496,11 +474,11 @@ async function main() {
     const link = remote.status(performance.now());
     if (link === 'ok') return `Physics on your computer · ${Math.round(remote.rtt)} ms round trip`;
     if (link === 'busy') return 'Another headset or tab is driving';
-    if (link === 'mismatch') return 'Your computer has a different kitchen loaded: restart "npm run quest", then reload this page';
+    if (link === 'mismatch') return 'Your computer has a different kitchen or robot loaded: restart "npm run quest", then reload this page';
     return link === 'lost' ? 'Lost the connection to your computer' : 'Connecting to your computer…';
   };
   let fpsAcc = 0, fpsN = 0;
-  (window as any).sim = { robot, props, remote, engine: ENGINE, world: (window as any).mj ?? (window as any).world, renderer, get state() { return state; }, get task() { return task; }, zones, calib, desktop, fps: 0 };
+  (window as any).sim = { robot, props, remote, engine: ENGINE, world: (window as any).mj, renderer, get state() { return state; }, get task() { return task; }, zones, calib, desktop, fps: 0 };
 
   // ?view=<name>: look from one of the Cycles reference cameras (blender/bake_kitchen.py), to compare
   // the browser with blender/renders/ref_<name>.png. The robot and panels are hidden.
@@ -630,9 +608,9 @@ async function main() {
     robot.targets.pan = pt.pan;
     // the head sits on the leaning torso: its tilt joint = where you look minus the torso's lean,
     // so bending forward and looking down adds up (that's how you see the base plate)
-    robot.targets.tilt = pt.tilt + robot.state.hip;
+    robot.targets.tilt = pt.tilt + robot.state.lean;
     if (state === 'run') {
-      robot.targets.hip = robotLean(humanLean(headC, eye, OPERATOR.hipToEye), OPERATOR.leanDeadzone, ROBOT.hip.max);
+      robot.targets.lean = robotLean(humanLean(headC, eye, OPERATOR.hipToEye), OPERATOR.leanDeadzone, BODY_RANGE.lean[1]);
       for (const s of SIDES) {
         const h = input[HAND[s]];
         if (!h.connected) continue;
@@ -642,7 +620,7 @@ async function main() {
       }
       cmd = mapControls(input, cmd);
     } else {
-      robot.targets.hip = 0;
+      robot.targets.lean = 0;
       robot.targets.wristPos = { L: null, R: null };
       cmd = zeroCommand();
     }
@@ -665,7 +643,7 @@ async function main() {
       const link = remote.status(performance.now());
       if (link === 'lost' && lastLink === 'ok') say('Lost the connection to your computer');
       if (link === 'ok' && lastLink === 'lost') say('Mac reconnected');
-      if (link === 'mismatch' && lastLink !== 'mismatch') say('Your computer has a different kitchen loaded. Restart npm run quest, then reload this page.');
+      if (link === 'mismatch' && lastLink !== 'mismatch') say('Your computer has a different kitchen or robot loaded. Restart npm run quest, then reload this page.');
       lastLink = link;
     }
 
@@ -692,14 +670,15 @@ async function main() {
     chaseRig.premultiply(chaseM.makeTranslation(cx, 0, cz));
     // first-person rig: camera locked to the robot's eye, head/neck limits stop the view
     const eyeNow = robot.j.EYE_Cam.getWorldPosition(tmpA).applyMatrix4(tmpM.copy(C).invert());
-    const H = ROBOT.head;
+    const [panMin, panMax] = BODY_RANGE.pan;
+    const [tiltMin, tiltMax] = BODY_RANGE.tilt;
     const headBlocked = robot.blocked.body;
-    const hip = robot.state.hip; // view limits are the head limits on top of the torso's lean
+    const lean = robot.state.lean; // view limits are the head limits on top of the torso's lean
     const stop = headBlocked
       ? { pan: Math.abs(robot.targets.pan - robot.state.pan) > 0.03 ? robot.state.pan : undefined,
-          tilt: Math.abs(robot.targets.tilt - robot.state.tilt) > 0.03 ? robot.state.tilt - hip : undefined }
+          tilt: Math.abs(robot.targets.tilt - robot.state.tilt) > 0.03 ? robot.state.tilt - lean : undefined }
       : {};
-    firstPersonCorrection(headC, headQC, eyeNow, { panMin: H.panMin, panMax: H.panMax, tiltMin: H.tiltMin - hip, tiltMax: H.tiltMax - hip }, stop, tmpM);
+    firstPersonCorrection(headC, headQC, eyeNow, { panMin, panMax, tiltMin: tiltMin - lean, tiltMax: tiltMax - lean }, stop, tmpM);
     fpRig.multiplyMatrices(C, tmpM).multiply(calib.O);
     // fly between them
     camBlend = THREE.MathUtils.clamp(camBlend + Math.sign(camTarget - camBlend) * (dt / CAM_FLY_S), 0, 1);
@@ -730,7 +709,7 @@ async function main() {
     hud.mesh.visible = state === 'run';
     for (const d of gripDots) d.visible = state === 'run' || state === 'align';
     // tell the operator why leaning does nothing (instead of it silently not working)
-    const leanShort = robot.targets.hip - robot.state.hip > 0.08;
+    const leanShort = robot.targets.lean - robot.state.lean > 0.08;
     leanBlockedFor = state === 'run' && robot.blocked.lean && leanShort ? leanBlockedFor + dt : 0;
     if (leanBlockedFor > 0.5 && timer.getElapsed() - leanHintAt > 5) {
       leanHintAt = timer.getElapsed();
@@ -740,7 +719,7 @@ async function main() {
     driveBlockedFor = state === 'run' && robot.blocked.base && driving ? driveBlockedFor + dt : 0;
     if (driveBlockedFor > 0.7 && timer.getElapsed() - driveHintAt > 6) {
       driveHintAt = timer.getElapsed();
-      const armTouching = robot.depth(new Set(['L', 'R'])) > 0;
+      const armTouching = robot.depth(ARMS_ONLY) > 0;
       say(armTouching ? 'Can\'t drive that way: an arm is touching something. Lift it or back up' : 'Can\'t drive that way: something is in the way');
     }
     for (const s of SIDES) {
@@ -770,7 +749,7 @@ async function main() {
       if (frameNo++ % 6 === 0) drawHud(hud, task, log, count('trash'), count('dish'), done('trash'), done('dish'));
       if (task.finished && results.mesh.visible && frameNo % 30 === 1) drawResults(results, task, best(), newBest, xr);
     }
-    const motion = Math.min(1, robot.speed / ROBOT.base.maxSpeed + Math.abs(robot.base.angvel().y) / ROBOT.base.maxTurnRate);
+    const motion = Math.min(1, robot.speed / TOP.forward + Math.abs(robot.base.angvel().y) / TOP.turn);
     const flying = camBlend > 0 && camBlend < 1 ? Math.sin(Math.PI * camBlend) * 0.6 : 0; // comfort while the camera flies
     (vignette.material as THREE.ShaderMaterial).uniforms.strength.value = Math.max(flying, state === 'run' && camBlend === 0 ? motion * 0.75 : 0);
 
@@ -799,8 +778,9 @@ async function main() {
         hud.mesh.scale.setScalar(0.85);
       }
     } else if (hud.mesh.parent !== camera) {
+      // top left of the screen: the robot's hands rest in the lower half of the view
       camera.add(hud.mesh);
-      hud.mesh.position.set(-0.3, -0.17, -0.5);
+      hud.mesh.position.set(-0.3, 0.15, -0.5);
       hud.mesh.rotation.set(0, 0.25, 0);
       hud.mesh.scale.setScalar(1.15);
     }

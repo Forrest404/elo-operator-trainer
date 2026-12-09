@@ -15,6 +15,11 @@ How to use the trainer is in the [README](../README.md). This page is for changi
 | `npm test` | All tests |
 | `npm run typecheck` | Type check |
 | `npm run build` | Production build in `dist/` |
+| `npm run robot:describe` | Rebuilds the robot's description from the CAD read-out (see "The robot" below) |
+| `npm run robot:visual` | Picks out the CAD surfaces that can be seen, for the drawn robot |
+
+`bench.html` (next to the trainer's page, on any of the addresses above) steps the whole kitchen with the
+robot at work and reports how long a physics step takes on the device that opened it.
 
 Without a headset, `npm run dev` installs Meta's WebXR emulator (IWER) so **Enter VR** can be tested.
 On the built site, add `?emulate` to the link for the same.
@@ -36,22 +41,50 @@ head and sticks and draws the result. The terminal reports the simulation speed 
 If the kitchen is rebuilt while this runs, the computer reloads it the next time a headset connects.
 One headset drives at a time.
 
-## What's physically simulated (Rapier, 120 Hz)
+## What's physically simulated (MuJoCo, 500 Hz)
 
 - Real masses, friction and restitution for every prop (e.g. mug 0.30 kg, plate 0.45 kg, empty can 15 g).
-- Grippers are motor‑driven jaws with a force limit. Objects are held **only by friction**, with no snapping:
-  a full can held at 20 N stays put, and at 1.5 N it slips out (covered by a test).
-- The base is a 38 kg dynamic body with acceleration limits. It's stopped by counters and can push chairs.
-- Continuous collision detection, so thrown trash can't pass through the bin wall.
+- The robot is the one in the CAD: every link with its weight and balance, every joint on its real axis
+  with its real range, about 28 kg in all (see "The robot" below).
+- Every joint is driven by a model of its own motor: torque that falls as speed rises, a top speed,
+  the rotor's inertia through the gears, gear friction. A motor pressed against something stalls.
+- The base drives on its three omni wheels. Grip is ordinary friction under the load on each wheel,
+  so wheels slip or stall on their own. It tops out near 0.46 m/s ahead and 92 degrees a second.
+- The claws are the real two-finger linkage on one servo, held to half its torque. Objects are held
+  **only by friction**, with no snapping (covered by tests).
+- Thrown trash can't pass through the bin wall.
 - Dishes break on impacts above 3.2 m/s (about a 50 cm drop). Bumping furniture is logged.
 - Limits: everything is rigid. Liquids, cloth and squishy items (banana peel, paper) are rigid
-  objects with realistic weight and friction.
+  objects with realistic weight and friction. Gear backlash and motor heating are not modelled.
+
+## The robot
+
+The simulated robot is generated from the robot's CAD and its motors' datasheets. Nothing about it is
+typed in by hand except the files marked "you can edit".
+
+1. `tools/cad/extract_robot.py` reads the assembly out of Fusion 360 into plain files. It only reads:
+   it never edits, activates or saves the document. Its output has the CAD's full detail, so it is kept
+   in a folder outside this repository (`~/Documents/elo-cad-extract`, or wherever `ELO_CAD_DIR` points).
+2. `npm run robot:describe` turns that into `src/robot/elo/description.json`: links, joints, weights,
+   centres of mass, inertias, collision shapes, the claw's linkage. You can edit what it starts from:
+   - `robot/materials.json`: what parts are made of (PLA shells, aluminium arms, steel fasteners);
+   - `robot/motors.json`: each motor's figures from its maker, with the link each came from;
+   - `robot/limits.json`: how far each joint turns;
+   - `tools/cad/links.mjs`: which CAD parts move together, and the collision shape fitted to each.
+3. `Blender -b --factory-startup --python tools/cad/limits.py -- <folder of the CAD read-out>` works out
+   how far each joint turns before parts run into each other, and writes `robot/limits.json`.
+4. `npm run robot:visual`, then `Blender -b --factory-startup --python blender/build_robot_cad.py`,
+   make the drawn robot, `public/assets/robot.glb`: the CAD surfaces that can be seen from outside,
+   simplified to 144 000 triangles, one mesh per link.
+
+The headset checks that the computer simulates the robot it draws, and says so if not. The computer
+uses only messages from a page that draws its robot, and only if every number in them is a number.
 
 ## Project layout
 
-- `blender/build_robot.py`, `blender/build_kitchen.py`: reproducible Blender scripts that model the robot
-  (from the reference videos) and the kitchen, then export `public/assets/*.glb`. Re-run with
-  `/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/build_robot.py`.
+- `blender/build_kitchen.py`: a reproducible Blender script that models the kitchen and exports
+  `public/assets/kitchen.glb`. (The robot's model is made from the CAD: see "The robot" above.)
+  Blender here means `/Applications/Blender.app/Contents/MacOS/Blender`.
 - The `.blend` files are not in git: the build scripts write them, and Blender stores this computer's full
   folder path inside every `.blend` it saves.
 - The kitchen takes three steps (the downloads are CC0 scans from Poly Haven, kept out of git):
@@ -65,22 +98,28 @@ One headset drives at a time.
      (`--quick` for a fast low-quality check), writes `public/assets/lightmaps/` and re-exports
      `kitchen.glb`. It also renders `blender/renders/ref_*.png`: open the app with `?view=spawn`
      (or `corner`, `sink`) to see the browser from the same camera.
-- Doors and drawers open in MuJoCo, which is what a computer gets by default (and `npm run mac`). A Quest opening
-  the page gets Rapier, where they stay shut, because the headset would have to run the physics itself.
-  `?physics=mujoco` or `?physics=rapier` in the link picks one on any device.
-- `src/config.ts`: every tunable number (joint limits, speeds, grip force, penalties).
-  Replace the estimates with the real robot's specs here.
-- `src/robot/`: analytic arm IK and the robot's physical body.
-- `src/physics/`: Rapier and MuJoCo worlds, collider loading from Blender metadata, impact detection.
+- The physics is MuJoCo everywhere: on the computer that serves the page (`npm run quest`), or in the
+  page itself on a computer or a headset.
+- `src/config.ts`: every tunable number that is not the robot itself (how the servos are set up, how
+  the arms follow the hands, penalties). Controller settings that are not in the CAD or on a datasheet
+  are assumptions, and say so.
+- `src/robot/elo/`: the robot from its description: the MuJoCo model, the motors, the arm solver
+  (seven joints), the three-wheel base, the lift, hip and neck, the claw.
+- `src/robot/Robot.ts`, `MjRobot.ts`: the robot as the trainer draws and steers it, and its physics.
+- `src/physics/`: the MuJoCo world built from the kitchen's Blender metadata, impact detection.
 - `server/`, `src/net/`: physics on the Mac, and the headset's link to it.
 - `src/app/`: control mapping, app states, operator↔robot calibration.
 - `src/task/CleanupTask.ts`: the scored drill.
-- `tests/`: `npm test` covers IK, controls and app flow, calibration, scoring, and physics on the real
+- `tests/`: `npm test` covers the robot's description against the CAD's figures, each motor against its
+  datasheet, the arm solver, controls and app flow, calibration, scoring, and physics on the real
   assets (settling, throwing into the bin, tunnelling, breakage, friction grip, driving into a wall).
 
 ## Quest performance notes
 
-- The static kitchen is merged into one mesh per material, and each robot part per material:
-  roughly 700 draw calls became about 170 per frame, shadow pass included.
+- The static kitchen is merged into one mesh per material, and the robot is one mesh per link. The
+  claws' small parts and the wheels cast no shadow (each part that casts is drawn twice). Measured in
+  the browser at the start position, shadow pass included: about 220 draw calls from the robot's view
+  and 255 from behind it (the kitchen is 200 of those, the robot 55).
+- The physics must take under 4 ms of each frame on the device that runs it: open `bench.html` there.
 - On Quest: 1024 px shadow map, no extra point lights, a 90 Hz target refresh rate (72 Hz fallback),
   fixed foveation, and a comfort vignette while driving.

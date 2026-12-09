@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TASK } from '../config';
-import type { Zone } from '../physics/ColliderLoader';
+import type { Zone } from '../physics/props';
 
 export type ItemKind = 'trash' | 'dish' | 'item' | 'furniture';
 

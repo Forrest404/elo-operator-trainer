@@ -14,11 +14,12 @@
     "preview": "vite preview --host",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "robot:describe": "node tools/cad/build_description.mjs",
+    "robot:visual": "node tools/cad/build_visual.mjs",
     "dev:local": "vite --mode laptop --port 5174 --strictPort",
     "preview:local": "vite preview --mode laptop --port 4174 --strictPort"
   },
   "dependencies": {
-    "@dimforge/rapier3d-compat": "^0.21.0",
     "@mujoco/mujoco": "^4.0.1",
     "three": "^0.187.0"
   },
