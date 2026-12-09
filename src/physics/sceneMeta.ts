@@ -26,6 +26,8 @@ export interface ShapeDef {
   friction: number;
   restitution: number;
   name: string;
+  /** an invisible fence only the robot's base meets (arms and items pass through it) */
+  fence?: boolean;
 }
 
 export interface PropDef {
@@ -93,7 +95,7 @@ function shapeFrom(node: THREE.Object3D, frame: THREE.Matrix4 | null, friction: 
   const pos = new THREE.Vector3();
   const quat = new THREE.Quaternion();
   (frame ? _m.multiplyMatrices(frame, node.matrixWorld) : _m.copy(node.matrixWorld)).decompose(pos, quat, _s);
-  const base = { pos, quat, friction, restitution, name: node.name.slice(4), hx: 0, hy: 0, hz: 0, r: 0, hh: 0 };
+  const base = { pos, quat, friction, restitution, name: node.name.slice(4), hx: 0, hy: 0, hz: 0, r: 0, hh: 0, fence: ud.fence === true || undefined };
   switch (ud.shape) {
     case 'box':
       return { ...base, kind: 'box', hx: ud.hx, hy: ud.hy, hz: ud.hz, volume: 8 * ud.hx * ud.hy * ud.hz };

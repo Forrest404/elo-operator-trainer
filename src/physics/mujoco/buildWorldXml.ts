@@ -19,6 +19,8 @@ export interface RobotXml {
 
 /** The contact bit of things only the ground touches: the robot's wheels (see robot/elo/buildXml.ts). */
 const GROUND_BIT = 2;
+/** The contact bit of the robot's base: the only thing a fence (ShapeDef.fence) stops. */
+export const FENCE_BIT = 4;
 const UP = new THREE.Vector3(0, 1, 0);
 /** A level box whose top is the floor: what the robot's wheels roll on. */
 function isGround(s: ShapeDef) {
@@ -48,7 +50,8 @@ export function buildWorldXml(meta: SceneMeta, robot?: RobotXml) {
         solref: vec(...H.solref),
         solimp: vec(...H.solimp),
         group: 1,
-        conaffinity: isGround(s) ? 1 | GROUND_BIT : undefined,
+        contype: s.fence ? 0 : undefined,
+        conaffinity: s.fence ? FENCE_BIT : isGround(s) ? 1 | GROUND_BIT : undefined,
       })}/>`,
     )
     .join('\n    ');

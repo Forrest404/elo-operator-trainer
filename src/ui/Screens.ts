@@ -7,11 +7,11 @@ const ORANGE = '#F0561C';
 const GREEN = '#43C463';
 const fmt = (s: number) => `${Math.floor(s / 60)}:${Math.floor(s % 60).toString().padStart(2, '0')}`;
 
-export function drawMenu(p: Panel, best: number | null, xr: boolean, note = '') {
+export function drawMenu(p: Panel, best: number | null, xr: boolean, note = '', subtitle = 'Kitchen cleanup drill · physics simulation') {
   p.begin();
   p.text('ELO', 60, 120, 96, ORANGE, 800);
   p.text('Operator Trainer', 260, 120, 64, '#fff', 600);
-  p.text('Kitchen cleanup drill · physics simulation', 62, 180, 34, MUTED);
+  p.text(subtitle, 62, 180, 34, MUTED);
   const lines = xr
     ? ['Left stick: drive   ·   Right stick: turn', 'Triggers: close the claw as far as you pull (half = half closed)', 'B / A: shaft up / down   ·   Lean forward: hip lean', 'Y: switch camera   ·   X: back to this menu']
     : ['WASD drive · Q/E turn · R/F shaft · V lean', 'IJKL / U O move hand, [ ] , . tilt/roll (Shift = left)', 'M / N squeeze claw (B / Z half) · drag mouse to look', 'C: switch camera · Esc: back to this menu'];
@@ -52,8 +52,10 @@ export function drawHud(p: Panel, t: CleanupTask, log: string[], trashTotal: num
   if (t.penalty > 0) p.text(`+${t.penalty}s`, 250, 92, 44, ORANGE, 700);
   p.text(`Trash in bin  ${trashDone}/${trashTotal}`, 40, 160, 34, '#fff', 600);
   p.bar(40, 176, 440, 14, trashDone / Math.max(1, trashTotal));
-  p.text(`Dishes to sink/rack  ${dishDone}/${dishTotal}`, 40, 236, 34, '#fff', 600);
-  p.bar(40, 252, 440, 14, dishDone / Math.max(1, dishTotal), GREEN);
+  if (dishTotal > 0) {
+    p.text(`Dishes to sink/rack  ${dishDone}/${dishTotal}`, 40, 236, 34, '#fff', 600);
+    p.bar(40, 252, 440, 14, dishDone / Math.max(1, dishTotal), GREEN);
+  }
   // messages wrap to the board's width (the long ones used to run off its edge); the newest is lit
   const font = '500 28px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
   p.ctx.font = font;

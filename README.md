@@ -4,6 +4,17 @@ A practice simulator for driving the ELO robot. You drive the robot round a kitc
 bin and put the dishes in the sink or the dish rack, against the clock. It runs in a web browser, on a computer or in a
 Meta Quest headset.
 
+**Start here: https://elorobotics.vercel.app**
+
+That page opens the trainer in your browser, and shows how to run it with a headset.
+
+## Launch page
+
+After installing (see "Run it on your own laptop"), `npm start` opens the same page on your computer,
+where each button starts the trainer: headset on a cable, headset over Wi-Fi, this computer, or the web.
+Under **Experimental**, another button opens the room scanner (see "Build your own space").
+Press `Ctrl + C` in the terminal to stop everything. The steps below do the same by hand.
+
 There are three ways to use it. Pick one.
 
 ## 1. Try it now (nothing to install)
@@ -113,6 +124,50 @@ control program's page always works. The motor's firmware eases long hard pushes
 The settings (which claw, how hard, how soon the torque comes in, stiffness, damping, whether it may
 start the motor) are under `HAPTICS` in `src/config.ts`. Without the motor
 nothing changes: the trainer prints one line saying it was not found and carries on.
+
+## 4. Build your own space (scan a room with your phone)
+
+*Experimental: it may change, and cluttered or dark rooms may not come out.*
+
+Film a room with your phone and drive the robot round it. This runs on a Mac with Apple silicon
+(about 16 GB of memory free), because your computer builds the room from the photos.
+
+Set up once (about 7 GB of downloads):
+
+```bash
+brew install uv cloudflared
+uv venv --python 3.11 ~/.cache/elo-roomscan/venv
+git clone https://github.com/facebookresearch/map-anything ~/.cache/elo-roomscan/src/map-anything
+uv pip install --python ~/.cache/elo-roomscan/venv/bin/python -e ~/.cache/elo-roomscan/src/map-anything -r roomscan/pipeline/requirements.txt
+```
+
+The 3D model's weights (about 5 GB) download the first time the scanner starts.
+
+Then, every time:
+
+1. Run `npm start` and press **Open the room scanner** under Experimental, or run:
+   ```bash
+   npm run room
+   ```
+2. The page http://localhost:8790/room.html opens on this computer (or open it yourself). It shows a QR code. The scanner loads the 3D
+   model when it starts (about a minute) and keeps it loaded, using about 5 GB of memory, until you stop
+   it with Ctrl-C.
+3. Scan the code with your phone's camera and open the link. Press **Start**, hold the phone sideways at
+   chest height and walk slowly round the room. The phone uses its widest lens. A ring shows the
+   directions you have filmed, and every 20 s or so a map of the room so far shows where the gaps are (in
+   orange; tap the map to enlarge it). The line at the top says what to film next. The laptop shows the
+   same map. When it says the room looks complete, press **Finish**.
+4. Wait about a minute while the computer builds the room, then press **Drive the robot**. The page
+   also shows a link for the headset.
+
+The drill in a scanned room is the trash only: put the trash (up to 5 pieces, on the tables and worktops) in the bin. The room you see is
+the scan; the robot touches simple boxes lined up with it. Things that are part of the scan (a kettle on
+the worktop) cannot be moved, so clear the worktops before filming if you can.
+
+The public link from `npm run room` changes every time and works only while the command runs. Anyone with
+it can drive in a room whose link they have. Scans start only on this computer, only the phone that
+scanned the code can send photos, and only this computer can list or delete rooms. The photos stay in
+the room's folder until you delete the room. Rooms are kept in `~/.cache/elo-roomscan/rooms`.
 
 ## The drill
 

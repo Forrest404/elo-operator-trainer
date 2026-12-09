@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fafaf8">
+  <meta name="description" content="Practise driving the ELO robot in a virtual kitchen, in a Meta Quest headset or a web browser.">
+  <title>ELO Robotics · Operator Trainer</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23F0561C'/%3E%3Ccircle cx='16' cy='16' r='6.5' fill='none' stroke='white' stroke-width='3.5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#run">Skip to the ways to run it</a>
+
+  <header class="top wrap">
+    <a class="brand" href="/"><img src="img/logo.svg" width="259" height="110" alt="ELO"><span>Operator Trainer</span></a>
+    <nav aria-label="Elsewhere">
+      <a href="https://elo-kitchen-trainer.vercel.app" target="_blank" rel="noopener">Trainer<span class="sr"> (opens in a new tab)</span></a>
+      <a href="https://github.com/Forrest404/elo-operator-trainer" target="_blank" rel="noopener">GitHub<span class="sr"> (opens in a new tab)</span></a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <h1>Practise driving the ELO robot in a virtual kitchen.</h1>
+      <p class="lead">Put on a Meta Quest and you are the robot: your hands move its arms, your trigger closes its claw. Clear the trash, load the sink, and beat your time.</p>
+      <div class="actions">
+        <a class="btn primary" href="#run">Choose how to run it</a>
+        <a class="btn plain" href="#drill">See the drill</a>
+      </div>
+      <img class="shot" src="img/robot.jpg" width="1500" height="1005" alt="The orange and white ELO robot, with a camera on each wrist, standing by a kitchen island and a dining table">
+    </section>
+
+    <section class="run wrap" id="run" aria-labelledby="run-h">
+      <div class="section-head">
+        <h2 id="run-h">Ways to run it</h2>
+        <p id="run-sub">The same kitchen and the same drill in all four.</p>
+        <p class="status" id="status" aria-live="polite"><span id="st-headset">Headset: checking</span><span id="st-motor">Trigger motor: checking</span></p>
+      </div>
+      <p class="note" id="offline" hidden>The launcher is not running. In the project folder, run <code>npm start</code>. Only the web version works without it.</p>
+
+      <ol class="ways">
+        <li class="way" data-mode="cable">
+          <div class="what">
+            <h3>Headset on a cable <span class="best">Best</span></h3>
+            <p>Plug in a Quest and the trainer opens in it by itself. The lowest delay, and the only way with trigger feedback.</p>
+            <p class="state" role="status"></p>
+          </div>
+          <p class="needs">Quest 3 · USB-C cable · this computer</p>
+          <div class="do">
+            <button class="btn primary go" type="button">Launch on headset</button>
+            <button class="btn plain stop" type="button" hidden>Stop</button>
+          </div>
+        </li>
+
+        <li class="way" data-mode="wifi">
+          <div class="what">
+            <h3>Headset over Wi-Fi</h3>
+            <p>No cable. You type an address into the headset’s browser.</p>
+            <div class="address" hidden>
+              <output></output>
+              <button class="copy" type="button">Copy</button>
+              <small>If the headset warns about the certificate, choose Advanced, then Proceed.</small>
+            </div>
+            <p class="state" role="status"></p>
+          </div>
+          <p class="needs">Quest 3 · same Wi-Fi as this computer</p>
+          <div class="do">
+            <button class="btn go" type="button">Start for Wi-Fi</button>
+            <button class="btn plain stop" type="button" hidden>Stop</button>
+          </div>
+        </li>
+
+        <li class="way" data-mode="computer">
+          <div class="what">
+            <h3>On this computer</h3>
+            <p>Drive with the keyboard. Works without a headset or an internet connection.</p>
+            <p class="state" role="status"></p>
+          </div>
+          <p class="needs">Mac or Windows PC · keyboard</p>
+          <div class="do">
+            <button class="btn go" type="button">Run here</button>
+            <button class="btn plain stop" type="button" hidden>Stop</button>
+          </div>
+        </li>
+
+        <li class="way" data-mode="web">
+          <div class="what">
+            <h3>In the browser</h3>
+            <p>The hosted version. Nothing to install, and a link you can send to anyone.</p>
+          </div>
+          <p class="needs">Any recent browser</p>
+          <div class="do">
+            <a class="btn" href="https://elo-kitchen-trainer.vercel.app" target="_blank" rel="noopener">Open in the browser<span class="sr"> (opens in a new tab)</span></a>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="run experimental wrap" id="experimental" aria-labelledby="exp-h">
+      <div class="section-head">
+        <h2 id="exp-h">Experimental</h2>
+        <p>Early features we are still trying out. They may change, and they may not work in every room.</p>
+      </div>
+
+      <ol class="ways">
+        <li class="way" data-mode="room">
+          <div class="what">
+            <h3>Build your own space <span class="best">Experimental</span></h3>
+            <p>Film a room with your phone and this computer turns it into a room the robot can drive in, with trash to put in the bin. While you film, a map shows what you still need to film.</p>
+            <p class="state" role="status"></p>
+          </div>
+          <p class="needs">Mac with Apple silicon, 16 GB · a phone · one-time setup</p>
+          <div class="do">
+            <button class="btn go" type="button">Open the room scanner</button>
+            <button class="btn plain stop" type="button" hidden>Stop</button>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="drill wrap" id="drill" aria-labelledby="drill-h">
+      <div class="section-head">
+        <h2 id="drill-h">The drill</h2>
+        <p>Five pieces of trash go in the bin, then four dishes go in the sink, against the clock. The robot is built from ELO’s CAD files, with its real motors and joint limits, and moves under MuJoCo physics.</p>
+      </div>
+      <div class="figures">
+        <figure>
+          <img src="img/view.jpg" width="900" height="506" loading="lazy" alt="The operator’s view: two robot arms with wrist cameras, in front of the kitchen island">
+          <figcaption>What you see in the headset: the robot’s own arms, where your hands are.</figcaption>
+        </figure>
+        <figure>
+          <img src="img/grip.jpg" width="900" height="506" loading="lazy" alt="Close-up of the robot’s gripper and its wrist camera beside the kitchen island">
+          <figcaption>The gripper and its wrist camera. With the trigger motor, the trigger pushes back as the claw closes.</figcaption>
+        </figure>
+        <figure>
+          <img src="img/sink.jpg" width="900" height="506" loading="lazy" alt="The kitchen sink and drying rack under a window">
+          <figcaption>The sink, where the dishes finish.</figcaption>
+        </figure>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot wrap">
+    <img src="img/logo.svg" width="259" height="110" alt="ELO">
+    <span>Operator Trainer</span>
+    <a href="https://github.com/Forrest404/elo-operator-trainer" target="_blank" rel="noopener">Source on GitHub<span class="sr"> (opens in a new tab)</span></a>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

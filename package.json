@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "start": "node launcher/server.mjs",
     "dev": "vite --host",
     "quest": "vite --mode quest --host --port 5173 --strictPort",
     "quest:usb": "vite --mode questusb --host 127.0.0.1 --port 5174 --strictPort",
@@ -17,10 +18,13 @@
     "robot:describe": "node tools/cad/build_description.mjs",
     "robot:visual": "node tools/cad/build_visual.mjs",
     "dev:local": "vite --mode laptop --port 5174 --strictPort",
-    "preview:local": "vite preview --mode laptop --port 4174 --strictPort"
+    "preview:local": "vite preview --mode laptop --port 4174 --strictPort",
+    "room": "vite build && node roomscan/server.mjs",
+    "room:local": "vite build && node roomscan/server.mjs --local"
   },
   "dependencies": {
     "@mujoco/mujoco": "^4.0.1",
+    "qrcode": "^1.5.4",
     "three": "^0.187.0"
   },
   "devDependencies": {

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Build your own space · ELO Operator Trainer</title>
+    <link rel="icon" href="icons/icon-192.png" />
+    <meta name="theme-color" content="#F0561C" />
+    <style>
+      :root { --orange: #F0561C; --green: #43C463; --muted: #9a9da3; --card: #23262b; }
+      html, body { margin: 0; min-height: 100%; background: #1b1d21; color: #e8e8e8; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+      main { max-width: 760px; margin: 0 auto; padding: 40px 24px 64px; }
+      h1 { margin: 0 0 6px; font-size: 26px; font-weight: 600; color: #fff; }
+      h1 b { color: var(--orange); }
+      .lede { margin: 0 0 28px; color: #bbb; line-height: 1.5; }
+      .card { background: var(--card); border-radius: 16px; padding: 28px; }
+      .scan { display: grid; grid-template-columns: 240px 1fr; gap: 28px; align-items: center; }
+      .qr { width: 240px; height: 240px; border-radius: 12px; background: #fff; padding: 10px; box-sizing: border-box; }
+      .qr img { width: 100%; height: 100%; display: block; }
+      h2 { margin: 0 0 10px; font-size: 20px; color: #fff; }
+      ol { margin: 0; padding-left: 20px; line-height: 1.6; color: #ccc; }
+      .count { font-size: 44px; font-weight: 700; color: #fff; margin: 6px 0; font-variant-numeric: tabular-nums; }
+      .stages { list-style: none; padding: 0; margin: 14px 0 0; }
+      .stages li { display: flex; gap: 10px; align-items: center; padding: 6px 0; color: var(--muted); }
+      .stages li::before { content: ''; width: 12px; height: 12px; border-radius: 50%; border: 2px solid #555a62; flex: none; }
+      .stages li.now { color: #fff; font-weight: 600; }
+      .stages li.now::before { border-color: var(--orange); background: var(--orange); animation: pulse 1.2s infinite; }
+      .stages li.done { color: #ccc; }
+      .stages li.done::before { border-color: var(--green); background: var(--green); }
+      @keyframes pulse { 50% { opacity: 0.35; } }
+      @media (prefers-reduced-motion: reduce) { .stages li.now::before { animation: none; } }
+      .bar { height: 8px; border-radius: 4px; background: #3a3e45; overflow: hidden; margin-top: 16px; }
+      .bar i { display: block; height: 100%; width: 0; background: var(--orange); transition: width 0.4s; }
+      .msg { color: #bbb; margin-top: 10px; min-height: 1.4em; }
+      .btn { display: inline-block; margin: 18px 12px 0 0; padding: 12px 30px; border: 0; border-radius: 999px; background: var(--orange); color: #fff;
+             font: 600 16px system-ui, -apple-system, Segoe UI, Roboto, sans-serif; text-decoration: none; cursor: pointer; }
+      .btn.quiet { background: #3a3e45; }
+      .btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+      .ok { color: var(--green); }
+      .bad { color: #ff8a6b; }
+      .link { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; background: #15171a; padding: 8px 10px; border-radius: 8px; word-break: break-all; color: #ddd; }
+      .notes { color: var(--muted); font-size: 14px; margin: 10px 0 0; padding-left: 18px; }
+      section.rooms { margin-top: 36px; }
+      section.rooms h2 { font-size: 16px; color: #ccc; }
+      .room { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid #30343a; font-size: 14px; }
+      .room span { flex: 1; color: #ccc; }
+      .room a, .room button { font: 600 13px system-ui, sans-serif; color: #fff; background: #3a3e45; border: 0; border-radius: 999px; padding: 7px 16px; text-decoration: none; cursor: pointer; }
+      .room button.sure { background: #b3311a; }
+      .live canvas { width: 240px; height: 240px; display: block; border-radius: 12px; background: #15171a; }
+      .legend { font-size: 12px; color: #aaa; margin-top: 8px; line-height: 1.8; }
+      .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 8px; vertical-align: -1px; }
+      .legend i:first-child { margin-left: 0; }
+      .legend .f { background: #d8d3c6; } .legend .t { background: #7a7f88; } .legend .w { background: #33363d; outline: 1px solid #555; }
+      .legend .g { background: #F0561C; } .legend .p { background: #43C463; border-radius: 50%; }
+      [hidden] { display: none !important; }
+      @media (max-width: 620px) { .scan { grid-template-columns: 1fr; } .qr { margin: 0 auto; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1><b>ELO</b> Build your own space</h1>
+      <p class="lede">Film a room with your phone and drive the robot round it, with trash to put in the bin.</p>
+
+      <div class="card" id="scan">
+        <div class="scan">
+          <div class="qr" id="qr-box"><img id="qr" alt="QR code that opens the scanner on your phone" /></div>
+          <div class="live" id="live" hidden>
+            <canvas id="map" aria-label="Map of the room scanned so far"></canvas>
+            <div class="legend"><i class="f"></i>floor <i class="t"></i>furniture <i class="w"></i>walls <i class="g"></i>not filmed yet <i class="p"></i>phone</div>
+          </div>
+          <div>
+            <h2 id="scan-title">Scan this code with your phone</h2>
+            <ol id="steps">
+              <li>Point your phone’s camera at the code and open the link.</li>
+              <li>Press <b>Start</b>, hold the phone sideways at chest height and walk slowly round the room.</li>
+              <li>Press <b>Finish</b> when you have been all the way round.</li>
+            </ol>
+            <div id="receiving" hidden>
+              <div class="count" id="count">0</div>
+              <div class="msg">photos received from your phone</div>
+              <div class="msg" id="map-msg"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="work" hidden>
+        <h2>Building your room</h2>
+        <ul class="stages" id="stages"></ul>
+        <div class="bar"><i id="bar"></i></div>
+        <div class="msg" id="work-msg"></div>
+      </div>
+
+      <div class="card" id="ready" hidden>
+        <h2 class="ok">Your room is ready</h2>
+        <p class="msg">Put the trash in the bin. The robot starts in the most open part of the room.</p>
+        <ul class="notes" id="notes"></ul>
+        <a class="btn" id="drive">Drive the robot</a>
+        <button class="btn quiet" id="again-ready">Scan another room</button>
+        <p class="msg">On a Meta Quest, open this in its browser:</p>
+        <div class="link" id="headset"></div>
+      </div>
+
+      <div class="card" id="failed" hidden>
+        <h2 class="bad">That didn’t work</h2>
+        <p class="msg" id="fail-msg"></p>
+        <p class="msg">Try again: walk round slowly, keep the phone at chest height, and get plenty of floor in view.</p>
+        <button class="btn" id="again-failed">Try again</button>
+      </div>
+
+      <section class="rooms" id="rooms" hidden>
+        <h2>Rooms on this computer</h2>
+        <div id="room-list"></div>
+      </section>
+    </main>
+    <script type="module" src="/src/roomscan/roomPage.ts"></script>
+  </body>
+</html>

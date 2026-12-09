@@ -3,6 +3,7 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { homedir } from 'node:os';
 
 /**
  * Offline support: after the build, write dist/sw.js, a service worker that pre-caches every file of
@@ -86,6 +87,32 @@ function macPhysics(): Plugin {
 }
 
 /**
+ * Dev server only: scanned rooms (`?room=<id>`) from the room scanner's folder, so the trainer can be
+ * worked on against a real room without `npm run room`. Only a room's layout.json and scan.glb.
+ */
+function scannedRooms(): Plugin {
+  return {
+    name: 'elo-scanned-rooms',
+    apply: 'serve',
+    configureServer(server) {
+      const dir = process.env.ELO_ROOMS ?? join(homedir(), '.cache', 'elo-roomscan', 'rooms');
+      server.middlewares.use((req, res, next) => {
+        const m = /\/rooms\/([a-z0-9-]{4,40})\/(layout\.json|scan\.glb)$/.exec((req.url ?? '').split('?')[0]);
+        if (!m) return next();
+        try {
+          const body = readFileSync(join(dir, m[1], m[2]));
+          res.setHeader('Content-Type', m[2].endsWith('.json') ? 'application/json' : 'model/gltf-binary');
+          res.end(body);
+        } catch {
+          res.statusCode = 404;
+          res.end('no such room');
+        }
+      });
+    },
+  };
+}
+
+/**
  * Modes (`vite --mode <name>`), so the npm scripts need no shell-specific syntax and run the same on
  * macOS, Windows and Linux:
  * - quest:    this computer runs the physics, a headset on the same Wi-Fi draws it (HTTPS)
@@ -99,7 +126,7 @@ export default defineConfig(({ command, mode }) => {
   return {
   base: './',
   // HTTPS is required for WebXR on the Quest browser when served over the LAN.
-  plugins: [...(command === 'serve' && !plainHttp ? [basicSsl()] : []), offlineCache(), ...(host ? [macPhysics()] : [])],
+  plugins: [...(command === 'serve' && !plainHttp ? [basicSsl()] : []), offlineCache(), scannedRooms(), ...(host ? [macPhysics()] : [])],
   // tells the page that the computer serving it runs the physics (see src/app/engine.ts)
   define: { 'import.meta.env.VITE_PHYSICS': JSON.stringify(host ? 'mac' : '') },
   server: { port: 5173, host: true },
@@ -107,7 +134,7 @@ export default defineConfig(({ command, mode }) => {
     target: 'es2022',
     chunkSizeWarningLimit: 4000,
     // bench.html: how fast the physics runs on the device that opens it
-    rollupOptions: { input: { main: 'index.html', bench: 'bench.html' } },
+    rollupOptions: { input: { main: 'index.html', bench: 'bench.html', room: 'room.html', scan: 'scan.html' } },
   },
   optimizeDeps: { exclude: ['@mujoco/mujoco'] },
   test: { environment: 'node', testTimeout: 30000 },

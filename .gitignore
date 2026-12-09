@@ -17,3 +17,4 @@ blender/*.blend1
 
 # scratch for the plan being worked on
 .superpowers/
+.pytest_cache/
