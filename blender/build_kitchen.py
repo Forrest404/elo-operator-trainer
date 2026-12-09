@@ -955,7 +955,9 @@ for k, (a, dx, dy) in enumerate((('food_apple_01', -0.07, -0.02), ('food_lime_01
     fo, fs = ph_model(a, f'PROP_Fruit_{k}', (X0 + 0.33 + dx, 1.05 + dy, 0.918), col=P, max_tris=3000)
     dyn(fo, 'item', 'Fruit')
     col_ball(f'Fruit_{k}', (X0 + 0.33 + dx, 1.05 + dy, 0.918 + fs[2] / 2), min(fs) / 2, fo)
-ph_decor('wine_bottles_01', 'Wine_Bottles', 'Wine bottles', (1.72, Y1 - 0.2, 0.9), height=0.32)
+# the scan is a row of bottles 0.65 m long: on the free stretch left of the sink (it used to run
+# through the toaster and into the fridge, unseen while it was fixed in place)
+ph_decor('wine_bottles_01', 'Wine_Bottles', 'Wine bottles', (-2.0, Y1 - 0.2, 0.9), height=0.32)
 ph_decor('metal_jug', 'Utensil_Jug', 'Utensil jug', (1.2, Y1 - 0.15, 0.9), height=0.2, collide='cyl')
 ph_decor('all_purpose_cleaner', 'Cleaner', 'Cleaner', (X0 + SINK[0] - 0.42, Y1 - 0.12, 0.9), height=0.25, collide='cyl')
 # a shallow scan (38 x 30 x 12 cm): at 0.2 m high it is a 65 x 50 cm floor basket, long side along the wall

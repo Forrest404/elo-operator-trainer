@@ -5,6 +5,7 @@ import { readSceneMeta, type SceneMeta, type ShapeDef } from '../src/physics/sce
 import { buildWorldXml } from '../src/physics/mujoco/buildWorldXml';
 import { MjWorld } from '../src/physics/mujoco/MjWorld';
 import { mjProps } from '../src/physics/mujoco/mjProps';
+import { resetProp } from '../src/physics/props';
 import { MjImpactMonitor } from '../src/physics/mujoco/MjImpacts';
 import { attrs, shapeGeomAttrs, vec } from '../src/physics/mujoco/mjcf';
 import { MjRobot } from '../src/robot/MjRobot';
@@ -124,6 +125,16 @@ describe('MuJoCo kitchen (real kitchen.glb)', () => {
       expect(drift, `${p.label} drifted ${drift.toFixed(3)} m`).toBeLessThan(0.02);
       expect(speed(p.body), `${p.label} still moving`).toBeLessThan(0.02);
     }
+  });
+
+  it('woken up as Start does, nothing moves: no prop starts inside anything else', async () => {
+    // props start asleep, so one placed partly inside something stays put until it is woken
+    const { w, props, robot } = await setup({ kitchen: true, spawn: new THREE.Vector3(-0.6, 0, 1.0) });
+    run(w, robot, 0.5);
+    props.forEach(resetProp);
+    run(w, robot, 2.0);
+    const moved = props.map((p) => [p.label, pos(p.body).distanceTo(p.start.pos)] as const).filter(([, d]) => d > 0.02);
+    expect(moved.map(([l, d]) => `${l} ${d.toFixed(2)} m`)).toEqual([]);
   });
 
   it('the robot stands at its starting place in the kitchen touching nothing', async () => {
