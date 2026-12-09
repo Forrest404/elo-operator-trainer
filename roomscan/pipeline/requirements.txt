@@ -1,0 +1,11 @@
+# Python 3.11 venv at ~/.cache/elo-roomscan/venv; MapAnything itself is installed from its GitHub repo
+# (facebookresearch/map-anything) with `pip install -e`, and its weights come from Hugging Face
+# (facebook/map-anything-apache) on first use.
+torch
+torchvision
+open3d==0.20.*
+trimesh
+scipy
+numpy
+pillow
+pytest
