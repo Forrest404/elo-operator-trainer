@@ -117,7 +117,9 @@ nothing changes: the trainer prints one line saying it was not found and carries
 ## The drill
 
 - Put the 5 pieces of trash in the bin.
-- Put the 4 dishes in the sink.
+- Put the 4 dishes in the sink or the dish rack.
+- Everything is placed where the robot's claw can reach and grip it, and weighs what it would: a chair
+  is heavy, a paper ball is not.
 - The clock runs until both are done. Bumping into furniture adds time.
 
 ## Controls

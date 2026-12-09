@@ -100,3 +100,16 @@ Work goes on a new local branch `robot-kitchen` off `kitchen-v2`, in its own fol
 - Local commits as Forrest only. No push and no deploy until you ask.
 - `.blend` files and anything else Blender writes are scanned for the home-folder name and never committed.
 - The other local branch, `cad-robot`, is not pushed.
+
+## Changed while building
+
+- The corner wall cupboard has a fixed front where the robot cannot stand to reach a door, so the
+  kitchen has 27 doors and drawers, not 28. Its plates and bowls moved to the cupboard's other half.
+- The basket moved out of the fridge door's swing (it stood where the robot backs up to open it).
+- The mug's handle is turned away from where the robot comes at it, and the takeaway box stands with
+  its long side pointing away from the table's edge, so the claw closes across its 64 mm width.
+- The checks on weight push a chair low (10 cm up), where the robot's base would meet it. Pushed at its
+  middle, a chair tips rather than slides, as a real one does.
+- Eight pins in each claw were drawn as part of the wrist and stayed in the air when the claw closed
+  (the user spotted it while this was being built); each now moves with the part it is fastened in.
+

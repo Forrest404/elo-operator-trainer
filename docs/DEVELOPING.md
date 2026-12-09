@@ -92,6 +92,10 @@ uses only messages from a page that draws its robot, and only if every number in
      and sky (about 200 MB, once).
   2. `Blender -b --factory-startup --python blender/build_kitchen.py` builds the room, the cabinets with
      their doors and drawers, the contents and the colliders, and exports an unlit `kitchen.glb`.
+     What each loose thing, door and drawer weighs, its friction, and how the claw grips it come from
+     `kitchen/objects.json` (you can edit it). The sizes are set for this robot: every handle and every
+     loose object is where the claw reaches it, and `tests/KitchenFit.test.ts` checks that against the
+     arm's measured reach (`src/robot/elo/reach.ts`) after each build.
      Then `Blender -b blender/kitchen.blend --python blender/check_overlaps.py` must print `OVERLAPS 0`:
      it lists faces of two objects that lie in the same plane, which shimmer in the headset.
   3. `Blender -b blender/kitchen.blend --python blender/bake_kitchen.py` bakes the lighting with Cycles
@@ -113,6 +117,11 @@ uses only messages from a page that draws its robot, and only if every number in
 - `tests/`: `npm test` covers the robot's description against the CAD's figures, each motor against its
   datasheet, the arm solver, controls and app flow, calibration, scoring, and physics on the real
   assets (settling, throwing into the bin, tunnelling, breakage, friction grip, driving into a wall).
+  Two tests drive the simulated robot through the same inputs a person has (`tests/helpers/operator.ts`):
+  it opens and shuts every door and drawer (`RobotOpensKitchen`), and it clears the drill, carrying
+  each piece of trash and each dish to the bin, the sink or the rack (`RobotClearsDrill`). They take
+  a minute or two each; `ONLY=<name>` runs one door or object, and `REPORT=<file>` and
+  `TRACE=<file>` write what happened.
 
 ## Quest performance notes
 
