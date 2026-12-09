@@ -1,5 +1,6 @@
 import { Panel } from './Panel';
 import type { CleanupTask } from '../task/CleanupTask';
+import { wrapLog } from './wrapLog';
 
 const MUTED = 'rgba(255,255,255,0.65)';
 const ORANGE = '#F0561C';
@@ -53,7 +54,11 @@ export function drawHud(p: Panel, t: CleanupTask, log: string[], trashTotal: num
   p.bar(40, 176, 440, 14, trashDone / Math.max(1, trashTotal));
   p.text(`Dishes to sink/rack  ${dishDone}/${dishTotal}`, 40, 236, 34, '#fff', 600);
   p.bar(40, 252, 440, 14, dishDone / Math.max(1, dishTotal), GREEN);
-  log.slice(-3).forEach((l, i) => p.text(l, 40, 320 + i * 38, 28, i === log.length - 1 || log.length < 3 ? '#ffd2bf' : MUTED));
+  // messages wrap to the board's width (the long ones used to run off its edge); the newest is lit
+  const font = '500 28px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+  p.ctx.font = font;
+  const fits = (s: string) => p.ctx.measureText(s).width <= 440;
+  wrapLog(log.slice(-3), fits, 3).forEach((l, i) => p.text(l.text, 40, 320 + i * 38, 28, l.newest ? '#ffd2bf' : MUTED));
   p.end();
 }
 
