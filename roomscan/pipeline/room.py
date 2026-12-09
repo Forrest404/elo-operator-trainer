@@ -20,10 +20,9 @@ REACH = (0.35, 1.05)
 #: from the base centre, how far the claw reaches out (m)
 ARM_REACH = 0.6
 
-#: the kitchen's trash, in the order they are given a spot; the first three like the floor
-TRASH = ["Banana peel", "Paper ball", "Plastic bottle", "Soda can", "Takeaway box"]
-FLOOR_FIRST = {"Banana peel", "Paper ball", "Plastic bottle"}
-#: other things to pick up, on surfaces when there is room
+#: the kitchen's trash, in the order they are given a spot
+TRASH = ["Soda can", "Plastic bottle", "Paper ball", "Takeaway box", "Banana peel"]
+#: other things to pick up, when there is room on the surfaces
 EXTRAS = ["Apple", "Mug", "Plate"]
 
 
@@ -46,20 +45,18 @@ def quarter_turns(fx: float, fz: float) -> int:
 
 
 def assign_props(surface, floor) -> list[dict]:
-    """Labels for the spots: every piece of trash first (three on the floor if there is floor, the
-    rest on surfaces), then the extras on what is left, surfaces first. pos is where the prop's
-    bottom rests."""
+    """Labels for the spots. Everything goes on surfaces the claw can reach: the drill counts an item
+    on the floor as already dropped. Trash first; only trash that finds no surface goes on the floor,
+    and the extras only where a surface is left. pos is where the prop's bottom rests."""
     s, f = list(surface), list(floor)
     out = []
     for label in TRASH:
-        first, second = (f, s) if label in FLOOR_FIRST else (s, f)
-        src = first or second
-        if src:
-            out.append({"label": label, "pos": [float(v) for v in src.pop(0)]})
-    for label in EXTRAS:
         src = s or f
         if src:
             out.append({"label": label, "pos": [float(v) for v in src.pop(0)]})
+    for label in EXTRAS:
+        if s:
+            out.append({"label": label, "pos": [float(v) for v in s.pop(0)]})
     return out
 
 
@@ -81,9 +78,9 @@ def build_layout(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, photos
     cols = G.columns(p)
     free = G.free_floor(cols)
     boxes = G.boxes_for_physics(cols, free)
-    spots = G.place(cols, free, ROBOT_RADIUS, REACH, ARM_REACH, n_surface=8, n_floor=8, seed=seed)
+    spots = G.place(cols, free, ROBOT_RADIUS, REACH, ARM_REACH, n_surface=10, n_floor=5, seed=seed)
     if not spots.surface:
-        notes.append("no surface at claw height was found: objects are on the floor only")
+        notes.append("no surface at claw height was found: the trash starts on the floor")
 
     k = quarter_turns(*spots.facing)
     Rq = ry(k * math.pi / 2)
@@ -117,6 +114,8 @@ def build_layout(pts: np.ndarray, cams: np.ndarray, cam_down: np.ndarray, photos
     props = assign_props(turned(spots.surface), turned(spots.floor))
     if sum(p["label"] in TRASH for p in props) < len(TRASH):
         notes.append("not enough room for all the trash")
+    if any(p["pos"][1] < 0.05 for p in props):
+        notes.append("too few surfaces at claw height: some trash starts on the floor")
 
     # the ground: all the floor the robot can reach, with the edge walls round it
     g = cols.grid

@@ -39,10 +39,13 @@ import { drawMenu, drawAlign, drawHud, drawResults } from './ui/Screens';
 import { OPERATOR, MUJOCO } from './config';
 import { mergeStatic, mergeRigid } from './render/merge';
 import { applyBakedLighting } from './render/baked';
+import { buildRoom, parseLayout, showScan, type ScannedRoom } from './world/scannedRoom';
 import { makeAxes, makeHandMarker } from './ui/Gizmo';
 
 /** Quest (standalone, mobile GPU): smaller shadow map, fewer lights, 90 Hz target. */
 const IS_QUEST = /OculusBrowser|Quest|Pacific/i.test(navigator.userAgent) || new URLSearchParams(location.search).has('quest');
+/** ?room=<id>: drive in a room scanned with a phone (roomscan/, served by `npm run room`) instead of the kitchen */
+const ROOM_ID = ((r) => (r && /^[a-z0-9-]{4,40}$/.test(r) ? r : null))(new URLSearchParams(location.search).get('room'));
 const HAND: Record<Side, 'left' | 'right'> = { L: 'left', R: 'right' };
 const ARMS_ONLY: ReadonlySet<Side> = new Set(SIDES);
 const loadingEl = document.getElementById('loading')!;
@@ -94,11 +97,41 @@ async function main() {
 
   // ------------------------------------------------------------------ assets + physics
   // the physics is MuJoCo, on the computer that served this page or on this device (see pickEngine)
-  const ENGINE = pickEngine({ mac: import.meta.env.VITE_PHYSICS === 'mac' });
-  setLoading('Loading kitchen and robot…');
+  const ENGINE = pickEngine({ mac: import.meta.env.VITE_PHYSICS === 'mac' && !ROOM_ID }); // a scanned room's physics runs in the page
+  setLoading(ROOM_ID ? 'Loading your room and the robot…' : 'Loading kitchen and robot…');
   const loader = new GLTFLoader();
+  // a scanned room: its layout and the scan to look at (the bin and the props come from the kitchen file)
+  if (ROOM_ID) document.getElementById('about')!.textContent = 'Drive the robot round the room you scanned and put the trash in the bin.';
+  const roomFiles = ROOM_ID
+    ? Promise.all([
+        fetch(`rooms/${ROOM_ID}/layout.json`).then((r) => (r.ok ? r.json() : Promise.reject(new Error('this room was not found: scan it again')))),
+        loader.loadAsync(`rooms/${ROOM_ID}/scan.glb`),
+      ])
+    : null;
   const [kitchenGltf, robotGltf] = await Promise.all([loader.loadAsync('assets/kitchen.glb'), loader.loadAsync('assets/robot.glb')]);
-  const kitchen = kitchenGltf.scene;
+  let kitchen: THREE.Object3D = kitchenGltf.scene;
+  let room: ScannedRoom | null = null;
+  if (roomFiles) {
+    const [raw, scanGltf] = await roomFiles;
+    const layout = parseLayout(raw);
+    room = buildRoom(layout, kitchenGltf.scene);
+    kitchen = room.root;
+    showScan(scanGltf.scene);
+    scene.add(scanGltf.scene);
+    // the scan is drawn unlit, so the robot's and the items' shadows fall on a see-through floor
+    const [fx0, fz0] = layout.floor.min;
+    const [fx1, fz1] = layout.floor.max;
+    const catcher = new THREE.Mesh(new THREE.PlaneGeometry(fx1 - fx0, fz1 - fz0).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.3 }));
+    catcher.position.set(room.centre.x, 0.003, room.centre.z);
+    catcher.receiveShadow = true;
+    scene.add(catcher);
+    const r = Math.max(room.half.x, room.half.z) + 0.6;
+    sun.position.set(room.centre.x + 1.2, 4.5, room.centre.z + 1.6);
+    sun.target.position.copy(room.centre);
+    Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, far: 12 });
+    sun.shadow.camera.updateProjectionMatrix();
+    console.info(`room ${ROOM_ID}: ${layout.boxes.length} boxes, ${layout.props.length} items, scale ${layout.scale.factor.toFixed(2)}${layout.scale.guessed ? ' (guessed)' : ''}`, layout.notes);
+  }
   kitchen.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
@@ -110,7 +143,7 @@ async function main() {
   // baked lighting (blender/bake_kitchen.py): the fixed kitchen is lit by its lightmaps, everything
   // else by the 360 degree image of the lit kitchen plus the one shadow light
   setLoading('Loading lighting…');
-  const baked = await applyBakedLighting(kitchen, renderer, 'assets/lightmaps');
+  const baked = room ? null : await applyBakedLighting(kitchen, renderer, 'assets/lightmaps');
   if (baked) {
     fixedCastNoShadows(kitchen);
     scene.environment = baked.env;
@@ -213,8 +246,9 @@ async function main() {
   let camBlend = 1;
   const CAM_FLY_S = 1.4;
   let task = newTask();
+  const BEST_KEY = ROOM_ID ? `elo.best.room.${ROOM_ID}` : 'elo.best';
   const best = () => {
-    const v = localStorage.getItem('elo.best');
+    const v = localStorage.getItem(BEST_KEY);
     return v ? Number(v) : null;
   };
   let newBest = false;
@@ -468,6 +502,10 @@ async function main() {
   const tmpA = new THREE.Vector3();
   const tmpM = new THREE.Matrix4();
   const chaseRig = new THREE.Matrix4();
+  /** the third-person camera stays inside this part of the room */
+  const camBox = room
+    ? { x0: room.centre.x - room.half.x + 0.4, x1: room.centre.x + room.half.x - 0.4, z0: room.centre.z - room.half.z + 0.4, z1: room.centre.z + room.half.z - 0.4 }
+    : { x0: -2.8, x1: 2.8, z0: -2.3, z1: 2.3 };
   const fpRig = new THREE.Matrix4();
   const rigM = new THREE.Matrix4();
   const chaseM = new THREE.Matrix4();
@@ -601,7 +639,7 @@ async function main() {
         calQuatInv[s].copy(Oq).multiply(input[HAND[s]].quat).invert();
       }
       task.start();
-      say('Go! Clear the trash, then the dishes.');
+      say(props.some((p) => p.kind === 'dish') ? 'Go! Clear the trash, then the dishes.' : 'Go! Put the trash in the bin.');
     }
     if (t.toggleCamera) camTarget = camTarget > 0.5 ? 0 : 1;
 
@@ -670,8 +708,8 @@ async function main() {
     const o = OPERATOR.chaseOffset;
     chaseRig.multiplyMatrices(C, chaseM.makeTranslation(o.x, o.y, o.z)).multiply(calib.O);
     const hw = tmpV.copy(input.head.pos).applyMatrix4(chaseRig);
-    const cx = THREE.MathUtils.clamp(hw.x, -2.8, 2.8) - hw.x;
-    const cz = THREE.MathUtils.clamp(hw.z, -2.3, 2.3) - hw.z;
+    const cx = THREE.MathUtils.clamp(hw.x, camBox.x0, camBox.x1) - hw.x;
+    const cz = THREE.MathUtils.clamp(hw.z, camBox.z0, camBox.z1) - hw.z;
     chaseRig.premultiply(chaseM.makeTranslation(cx, 0, cz));
     // first-person rig: camera locked to the robot's eye, head/neck limits stop the view
     const eyeNow = robot.j.EYE_Cam.getWorldPosition(tmpA).applyMatrix4(tmpM.copy(C).invert());
@@ -704,7 +742,7 @@ async function main() {
       if (task.finished && !wasFinished) {
         const b = best();
         newBest = b == null || task.score < b;
-        if (newBest) localStorage.setItem('elo.best', task.score.toFixed(2));
+        if (newBest) localStorage.setItem(BEST_KEY, task.score.toFixed(2));
         say(`Done! Score ${task.score.toFixed(1)} s`);
       }
     }
@@ -746,7 +784,7 @@ async function main() {
       }
     }
     placeHud(xr);
-    if (state === 'menu') drawMenu(menu, best(), xr, linkNote());
+    if (state === 'menu') drawMenu(menu, best(), xr, linkNote(), room ? 'Your scanned room · trash drill' : undefined);
     else if (state === 'align') drawAlign(align, alignStatus, xr);
     if (state === 'run') {
       const count = (kind: string) => props.filter((p) => p.kind === kind).length;

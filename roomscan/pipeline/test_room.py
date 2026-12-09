@@ -93,12 +93,15 @@ def test_quarter_turn_points_the_facing_along_minus_z():
         assert z < -0.7
 
 
-def test_assign_props_puts_trash_on_the_floor_first_and_never_drops_one():
-    surface = [(0, 0.9, 0), (1, 0.9, 0)]
+def test_assign_props_puts_everything_on_surfaces_and_never_drops_trash():
+    # the drill counts an item on the floor as already dropped, so nothing starts there if a surface has room
+    surface = [(0, 0.9, k) for k in range(10)]
     floor = [(0, 0, 2), (1, 0, 2), (2, 0, 2)]
     props = R.assign_props(surface, floor)
     assert sorted(p["label"] for p in props if p["label"] in R.TRASH) == sorted(R.TRASH)
+    assert all(p["pos"][1] > 0 for p in props)
     assert len({tuple(p["pos"]) for p in props}) == len(props)
-    # with no surfaces at all the trash still all goes on the floor
-    props = R.assign_props([], floor * 2)
-    assert sorted(p["label"] for p in props) == sorted(R.TRASH + ["Apple"])
+    # too few surfaces: the trash goes first, the rest of it on the floor, and the extras are left out
+    props = R.assign_props(surface[:2], floor)
+    assert sorted(p["label"] for p in props) == sorted(R.TRASH)
+    assert sum(p["pos"][1] > 0 for p in props) == 2
